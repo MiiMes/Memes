@@ -264,6 +264,13 @@ categories and trending-search terms have no documented locale filter, so
 those responses remain in the provider's default/global locale. For languages
 outside GIPHY's supported list, `lang` is omitted rather than sending an
 unsupported code.
+GIPHY can be configured with `VITE_GIPHY_API_KEYS`, a comma-separated list of
+API keys. If a GIPHY request returns HTTP 401, 403, 429, or 5xx, the app retries
+with each remaining key once before reporting the error. The existing
+`VITE_GIPHY_API_KEY` remains supported and is included as a fallback if it is
+not already in the list. These are public browser keys; this rotation is
+availability handling, not a way to conceal credentials or evade provider
+limits.
 Search and trending views expose GIPHY ratings (`G`, `PG`, `PG-13`, `R`, or
 unfiltered) and the documented low-contrast exclusion option, plus Tenor's
 `high`, `medium`, `low`, and `off` content-filter levels. These settings are
@@ -302,6 +309,7 @@ The included Actions workflow publishes the frontend from `main`. Add these
 repository Actions secrets:
 
 - `VITE_GIPHY_API_KEY`
+- `VITE_GIPHY_API_KEYS` (optional comma-separated fallback keys)
 - `VITE_TENOR_API_KEY`
 - `VITE_KLIPY_API_KEY`
 

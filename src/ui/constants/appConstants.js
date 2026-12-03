@@ -158,9 +158,23 @@ export const API_ACTIONS = [
   ["categories", "Categories"],
 ];
 
+const giphyApiKeyList =
+  import.meta.env?.VITE_GIPHY_API_KEYS ??
+  globalThis.process?.env?.VITE_GIPHY_API_KEYS ??
+  "";
+const giphyApiKey =
+  import.meta.env?.VITE_GIPHY_API_KEY ??
+  globalThis.process?.env?.VITE_GIPHY_API_KEY ??
+  "";
+const giphyApiKeys = [
+  ...giphyApiKeyList.split(","),
+  giphyApiKey,
+].map((key) => key.trim()).filter((key, index, keys) => key && keys.indexOf(key) === index);
+
 export const PROVIDER_CONFIG = {
   giphy: {
-    key: import.meta.env?.VITE_GIPHY_API_KEY ?? "",
+    key: giphyApiKeys[0] ?? "",
+    keys: giphyApiKeys,
   },
   tenor: {
     key: import.meta.env?.VITE_TENOR_API_KEY ?? "",
