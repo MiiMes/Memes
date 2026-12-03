@@ -110,6 +110,28 @@ function normalizeKlipy(item, kind) {
   };
 }
 
+export function normalizeCategorySearchTerms(item) {
+  const entries = item.subcategories ?? item.search_terms ?? item.searchTerms ?? [];
+  if (!Array.isArray(entries)) return [];
+
+  return entries.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const query = String(
+      entry.searchterm ?? entry.query ?? entry.name ?? entry.category ?? entry.slug ?? "",
+    ).trim();
+    if (!query) return [];
+    return [{
+      title: entry.name ?? entry.searchterm ?? entry.query ?? entry.category ?? entry.slug ?? query,
+      query,
+      imageUrl:
+        entry.gif?.images?.fixed_width?.url ??
+        entry.image ??
+        entry.preview_url ??
+        "",
+    }];
+  });
+}
+
 function mediaItems(provider, action, payload, kind) {
   if (action === "trending-searches") {
     const terms = provider === "giphy"
@@ -135,6 +157,7 @@ function mediaItems(provider, action, payload, kind) {
         item.image ??
         item.preview_url ??
         "",
+      searchTerms: normalizeCategorySearchTerms(item),
       provider,
       kind,
     }));

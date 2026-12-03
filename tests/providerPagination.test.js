@@ -3,7 +3,27 @@ import test from "node:test";
 import {
   applyProviderFilters,
   getNextPageCursor,
+  normalizeCategorySearchTerms,
 } from "../src/ui/services/providerApi.js";
+
+test("category subcategories normalize into selectable search terms", () => {
+  assert.deepEqual(normalizeCategorySearchTerms({
+    subcategories: [
+      {
+        name: "Sitcoms",
+        searchterm: "tv sitcoms",
+        gif: { images: { fixed_width: { url: "https://media.example/sitcoms.gif" } } },
+      },
+      { name: "   " },
+      null,
+    ],
+  }), [{
+    title: "Sitcoms",
+    query: "tv sitcoms",
+    imageUrl: "https://media.example/sitcoms.gif",
+  }]);
+  assert.deepEqual(normalizeCategorySearchTerms({ subcategories: "not-an-array" }), []);
+});
 
 test("provider content filters map only to their documented request parameters", () => {
   const giphyUrl = applyProviderFilters(

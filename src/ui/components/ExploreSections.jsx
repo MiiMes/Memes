@@ -5,6 +5,8 @@ import { providerIsConfigured, requestProvider } from "../services/providerApi.j
 import { reactionKey } from "../utils/searchTerms.js";
 
 export function ExploreSections({ providers, results, loading, kind, locale, logRequest, onSelect }) {
+  const [selectedCategoryKey, setSelectedCategoryKey] = useState("");
+
   if (loading) {
     return <div className="loading-state"><span className="loader" /> Contacting selected providers...</div>;
   }
@@ -23,53 +25,110 @@ export function ExploreSections({ providers, results, loading, kind, locale, log
       if (existing) {
         if (!existing.providers.includes(provider)) existing.providers.push(provider);
         existing.sources.push({ provider, item });
+        mergeCategorySearchTerms(existing, provider, item.searchTerms);
       } else {
-        categoriesByQuery.set(key, {
+        const category = {
           key,
           title: item.title || query,
           query: query || item.title,
           providers: [provider],
           sources: [{ provider, item }],
-        });
+          searchTerms: [],
+        };
+        mergeCategorySearchTerms(category, provider, item.searchTerms);
+        categoriesByQuery.set(key, category);
       }
     }
   }
 
   const categories = [...categoriesByQuery.values()];
+  const selectedCategory = categories.find((category) => category.key === selectedCategoryKey);
   const errors = providers.flatMap((provider) =>
     results[provider]?.error ? [{ provider, error: results[provider].error }] : [],
   );
+  const searchOptions = selectedCategory?.searchTerms.length
+    ? selectedCategory.searchTerms
+    : selectedCategory
+      ? [{
+        title: selectedCategory.title,
+        query: selectedCategory.query,
+        imageUrl: selectedCategory.sources.map(({ item }) => item.imageUrl).find(Boolean) ?? "",
+        providers: selectedCategory.providers,
+      }]
+      : [];
 
   return (
     <div className="explore-results">
-      <header className="explore-results-heading">
-        <h3>All categories</h3>
-        <span>{categories.length} unique categories</span>
-      </header>
       {errors.map(({ provider, error }) => (
         <div className="provider-error" key={provider} role="status">
           {PROVIDER_NAMES[provider]} categories unavailable: {error}
         </div>
       ))}
-      {categories.length ? (
-        <div className="reaction-catalog">
-          {categories.map((category, index) => (
-            <ExploreCategoryCard
-              key={category.key}
-              category={category}
-              index={index}
-              kind={kind}
-              locale={locale}
-              logRequest={logRequest}
-              onSelect={() => onSelect?.(category.query)}
-            />
-          ))}
-        </div>
+      {selectedCategory ? (
+        <>
+          <button
+            className="meme-editor-secondary explore-category-back"
+            type="button"
+            onClick={() => setSelectedCategoryKey("")}
+          >
+            ← All categories
+          </button>
+          <header className="explore-results-heading">
+            <h3>{selectedCategory.title}</h3>
+            <span>{searchOptions.length} search options</span>
+          </header>
+          <p className="explore-category-help">Choose a search term to see matching results.</p>
+          <div className="reaction-catalog">
+            {searchOptions.map((option, index) => (
+              <ExploreSearchOption
+                key={reactionKey(option.query)}
+                option={option}
+                index={index}
+                onSelect={() => onSelect?.(option.query)}
+              />
+            ))}
+          </div>
+        </>
+      ) : categories.length ? (
+        <>
+          <header className="explore-results-heading">
+            <h3>Choose a category</h3>
+            <span>{categories.length} unique categories</span>
+          </header>
+          <div className="reaction-catalog">
+            {categories.map((category, index) => (
+              <ExploreCategoryCard
+                key={category.key}
+                category={category}
+                index={index}
+                kind={kind}
+                locale={locale}
+                logRequest={logRequest}
+                onSelect={() => setSelectedCategoryKey(category.key)}
+              />
+            ))}
+          </div>
+        </>
       ) : !errors.length ? (
         <div className="provider-empty">No categories returned for this media type.</div>
       ) : null}
     </div>
   );
+}
+
+function mergeCategorySearchTerms(category, provider, terms = []) {
+  for (const term of terms) {
+    const key = reactionKey(term.query ?? term.title);
+    if (!key) continue;
+    const existing = category.searchTerms.find(
+      (option) => reactionKey(option.query ?? option.title) === key,
+    );
+    if (existing) {
+      if (!existing.providers.includes(provider)) existing.providers.push(provider);
+    } else {
+      category.searchTerms.push({ ...term, providers: [provider] });
+    }
+  }
 }
 
 function providerCanSearch(provider, kind) {
@@ -159,6 +218,30 @@ export function ExploreCategoryCard({ category, index, kind, locale, logRequest,
         <span className="reaction-tile-arrow" aria-hidden="true">↗</span>
       </span>
       <span className="reaction-tile-name">{category.title}</span>
+      <span className="reaction-tile-sources">{providerNames}</span>
+    </button>
+  );
+}
+
+function ExploreSearchOption({ option, index, onSelect }) {
+  const providerNames = option.providers.map((provider) => PROVIDER_NAMES[provider]).join(" + ");
+
+  return (
+    <button
+      className="reaction-tile explore-category-tile"
+      type="button"
+      onClick={onSelect}
+      aria-label={`Search for ${option.title} on ${providerNames}`}
+    >
+      <span className={`reaction-tile-art hue-${index % 6}`}>
+        {option.imageUrl ? (
+          <img src={option.imageUrl} alt="" loading="lazy" />
+        ) : (
+          <span aria-hidden="true">{["✦", "☺", "♥", "✳", "☁", "✧"][index % 6]}</span>
+        )}
+        <span className="reaction-tile-arrow" aria-hidden="true">↗</span>
+      </span>
+      <span className="reaction-tile-name">{option.title}</span>
       <span className="reaction-tile-sources">{providerNames}</span>
     </button>
   );
