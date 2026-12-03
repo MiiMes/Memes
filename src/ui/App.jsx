@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   QueryClient,
   QueryClientProvider,
@@ -31,6 +32,42 @@ const queryClient = new QueryClient({
   },
 });
 
+function EncryptedShareUnlock({ onUnlock }) {
+  const [password, setPassword] = useState("");
+  const [isUnlocking, setIsUnlocking] = useState(false);
+
+  async function submitPassword(event) {
+    event.preventDefault();
+    setIsUnlocking(true);
+    try {
+      if (await onUnlock(password)) setPassword("");
+    } finally {
+      setIsUnlocking(false);
+    }
+  }
+
+  return (
+    <form className="meme-encrypted-share-unlock" onSubmit={submitPassword}>
+      <h2>Unlock encrypted meme</h2>
+      <p>Enter the passphrase shared separately by the person who sent this link.</p>
+      <label className="meme-editor-field">
+        <span>Passphrase</span>
+        <input
+          type="password"
+          autoComplete="current-password"
+          maxLength={256}
+          required
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+      </label>
+      <button type="submit" disabled={isUnlocking || !password}>
+        {isUnlocking ? "Decrypting…" : "Unlock edit"}
+      </button>
+    </form>
+  );
+}
+
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -56,6 +93,7 @@ function MemeApp() {
     collections, collectionsError, createCollection, updateFavorite,
     favoriteFonts, favoriteFontsError, toggleFavoriteFont, exportData, importData,
     editorItem, editorSettings, editorFile, editorDraft, fileOpenError,
+    encryptedShareToken, unlockEncryptedShare,
     openEditor, openDraftInEditor, closeEditor,
     recentSearches, recentSearchError, clearRecentSearches,
     resultsLayout, setResultsLayout, paginationMode, setPaginationMode,
@@ -187,7 +225,9 @@ function MemeApp() {
               {viewLinkFeedback && <span role="status">{viewLinkFeedback}</span>}
             </div>
           )}
-          {page === "api" ? (
+          {encryptedShareToken ? (
+            <EncryptedShareUnlock onUnlock={unlockEncryptedShare} />
+          ) : page === "api" ? (
             <ApiConsole
               action={apiAction}
               setAction={setApiAction}

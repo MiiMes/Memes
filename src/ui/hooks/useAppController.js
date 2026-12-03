@@ -8,7 +8,10 @@ import { useHashRoute } from "./useHashRoute.js";
 import { useProviderQueries } from "./useProviderQueries.js";
 import { useHistory } from "./useHistory.jsx";
 import { rankSimilarMedia } from "../services/visualSimilarity.js";
-import { readMemeShareFromHash } from "../services/memeShare.js";
+import {
+  decryptMemeShareToken,
+  readMemeShareFromHash,
+} from "../services/memeShare.js";
 
 const RECENT_SEARCHES_KEY = "memes:recent-searches:v1";
 
@@ -63,6 +66,7 @@ export function useAppController() {
     sharedMeme.item ?? readEditorSourceFromHash(),
   );
   const [editorSettings, setEditorSettings] = useState(sharedMeme.settings);
+  const [encryptedShareToken, setEncryptedShareToken] = useState(sharedMeme.encryptedToken ?? "");
   const [editorFile, setEditorFile] = useState(null);
   const [editorDraft, setEditorDraft] = useState(null);
   const [fileOpenError, setFileOpenError] = useState(sharedMeme.error);
@@ -216,10 +220,11 @@ export function useAppController() {
       if (hash === sharedHashRef.current) return;
       sharedHashRef.current = hash;
       const shared = readMemeShareFromHash(hash);
-      if (!shared.item && !shared.error) return;
+      if (!shared.item && !shared.error && !shared.encryptedToken) return;
       if (shared.item) recordHistory({ action: "shared", item: shared.item });
       setEditorItem(shared.item);
       setEditorSettings(shared.settings);
+      setEncryptedShareToken(shared.encryptedToken ?? "");
       setEditorFile(null);
       setEditorDraft(null);
       setFileOpenError(shared.error);
@@ -228,6 +233,22 @@ export function useAppController() {
     globalThis.addEventListener("hashchange", handleSharedHash);
     return () => globalThis.removeEventListener("hashchange", handleSharedHash);
   }, [recordHistory]);
+
+  const unlockEncryptedShare = useCallback(async (password) => {
+    try {
+      const shared = await decryptMemeShareToken(encryptedShareToken, password);
+      setEditorItem(shared.item);
+      setEditorSettings(shared.settings);
+      setEncryptedShareToken("");
+      setFileOpenError("");
+      setEditorReturnHash("#/");
+      recordHistory({ action: "shared", item: shared.item });
+      return true;
+    } catch (cause) {
+      setFileOpenError(`Encrypted share could not be opened. ${cause instanceof Error ? cause.message : String(cause)}`);
+      return false;
+    }
+  }, [encryptedShareToken, recordHistory]);
 
   const openLocalFile = useCallback((file) => {
     setFileOpenError("");
@@ -662,6 +683,7 @@ export function useAppController() {
     favoriteFonts, favoriteFontsError, toggleFavoriteFont, exportData, importData,
     collections, collectionsError, createCollection, updateFavorite,
     editorItem, editorSettings, editorFile, editorDraft, fileOpenError,
+    encryptedShareToken, unlockEncryptedShare,
     openEditor, openDraftInEditor, closeEditor,
     trendingSearchTerms, trendingSearchErrors, visibleCategories, categoriesQuery,
     apiAction, setApiAction, apiQuery, setApiQuery, apiQueryResult,

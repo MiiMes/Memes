@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import QRCode from "qrcode";
 import {
   copyAnimatedGifToClipboard,
   copyImageToClipboard,
@@ -24,7 +25,11 @@ import {
   supportsWebMExport,
 } from "../services/memeEditor.js";
 import { createMemeProject, readMemeProject } from "../services/memeProject.js";
-import { createMemeShareUrl } from "../services/memeShare.js";
+import {
+  createEncryptedMemeShareUrl,
+  createMemeShareUrl,
+} from "../services/memeShare.js";
+import { buildMemeWebhookPayload } from "../services/memeWebhook.js";
 import { removeImageBackground } from "../services/onDeviceAi.js";
 
 const EXPORT_PRESETS = {
@@ -205,11 +210,19 @@ export function MemeEditor({
   const [projectFeedback, setProjectFeedback] = useState("");
   const [shareLink, setShareLink] = useState("");
   const [shareLinkFeedback, setShareLinkFeedback] = useState("");
+  const [encryptedSharePassword, setEncryptedSharePassword] = useState("");
+  const [qrImageUrl, setQrImageUrl] = useState("");
+  const [qrFeedback, setQrFeedback] = useState("");
+  const [webhookPlatform, setWebhookPlatform] = useState("discord");
+  const [webhookMediaUrl, setWebhookMediaUrl] = useState("");
+  const [webhookPayload, setWebhookPayload] = useState("");
+  const [webhookFeedback, setWebhookFeedback] = useState("");
   const [fontFeedback, setFontFeedback] = useState("");
   const [snapGuides, setSnapGuides] = useState({ vertical: null, horizontal: null });
   const [historyEntries, setHistoryEntries] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
+  const [remoteCursor, setRemoteCursor] = useState(null);
   const [paletteColors, setPaletteColors] = useState([]);
   const [paletteFeedback, setPaletteFeedback] = useState("");
   const projectFileRef = useRef(null);
@@ -234,11 +247,15 @@ export function MemeEditor({
   const previewImageRef = useRef(null);
   const stitchPreviewMediaRef = useRef(null);
   const captionCanvasRef = useRef(null);
+  const collaborationCursorSenderRef = useRef(null);
   const pointerActionRef = useRef(null);
   const copyShortcutRef = useRef(null);
   const historyRestoreRef = useRef(false);
   const historyEntriesRef = useRef([]);
   const historyIndexRef = useRef(-1);
+  const registerCollaborationCursorSender = useCallback((sender) => {
+    collaborationCursorSenderRef.current = sender;
+  }, []);
   const historyActionsRef = useRef(null);
   const sourceUrl = uploadedUrl || item?.imageUrl || "";
   const selectedText = textLayers.find((layer) => layer.id === selectedTextId);
@@ -547,6 +564,12 @@ export function MemeEditor({
   }, [sourceUrl, uploadedBlob]);
 
   useEffect(() => {
+    setWebhookMediaUrl(sourceUrl.startsWith("https:") ? sourceUrl : "");
+    setWebhookPayload("");
+    setWebhookFeedback("");
+  }, [sourceUrl]);
+
+  useEffect(() => {
     if (!stitchBlob) {
       setStitchPreviewUrl("");
       return undefined;
@@ -814,6 +837,11 @@ export function MemeEditor({
   function invalidateOutput() {
     setOutputUrl("");
     setOutputBlob(null);
+    setShareLink("");
+    setQrImageUrl("");
+    setQrFeedback("");
+    setWebhookPayload("");
+    setWebhookFeedback("");
     setVariantItems([]);
     setVariantError("");
     setGeneratedFavoriteItem(null);
@@ -832,6 +860,7 @@ export function MemeEditor({
     setImageEffects({ ...DEFAULT_IMAGE_EFFECTS, ...settings.effects });
     setTimeline(settings.timeline);
     setGifOptions({ ...DEFAULT_GIF_OPTIONS, ...settings.gifOptions });
+    setIncludeSourceAudio(Boolean(settings.includeSourceAudio));
     setOutputPreset(settings.outputPreset);
     setGifColorCount(settings.gifColorCount);
     setGifDithering(settings.gifDithering);
@@ -1468,25 +1497,7 @@ export function MemeEditor({
 
   async function exportProject() {
     try {
-      const sourceBlob = await getSourceBlob();
-      const blob = await createMemeProject(sourceBlob, {
-        textLayers,
-        strokes,
-        fontSizePercent,
-        transform,
-        effects: imageEffects,
-        timeline,
-        gifOptions: { ...gifOptions, frameOrder: activeGifFrameOrder },
-        stitchSourceBlob: stitchBlob,
-        soundEffectBlob,
-        stitchOrientation,
-        soundEffectLoop,
-        includeSourceAudio,
-        outputPreset,
-        gifColorCount,
-        gifDithering,
-        videoOutputFormat,
-      });
+      const blob = await createPortableProjectBlob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -1497,6 +1508,43 @@ export function MemeEditor({
     } catch (cause) {
       setProjectFeedback(`Project could not be exported. ${cause instanceof Error ? cause.message : String(cause)}`);
     }
+  }
+
+  async function createPortableProjectBlob() {
+    const sourceBlob = await getSourceBlob();
+    return createMemeProject(sourceBlob, {
+      textLayers,
+      strokes,
+      fontSizePercent,
+      transform,
+      effects: imageEffects,
+      timeline,
+      gifOptions: { ...gifOptions, frameOrder: activeGifFrameOrder },
+      stitchSourceBlob: stitchBlob,
+      soundEffectBlob,
+      stitchOrientation,
+      soundEffectLoop,
+      includeSourceAudio,
+      outputPreset,
+      gifColorCount,
+      gifDithering,
+      imageOutputFormat: resolvedImageOutputFormat,
+      imageOutputQuality,
+      videoOutputFormat,
+    });
+  }
+
+  async function createDraftTransferFile() {
+    const blob = await createPortableProjectBlob();
+    return new File([blob], "meme-project.meme", { type: blob.type });
+  }
+
+  function receiveCollaboratorFile(file) {
+    if (file.name.toLowerCase().endsWith(".meme")) {
+      void importProject(file);
+      return;
+    }
+    useUploadedFile(file);
   }
 
   async function importProject(file) {
@@ -2094,33 +2142,37 @@ export function MemeEditor({
     }
   }
 
+  function getShareData() {
+    if (stitchBlob || soundEffectBlob) {
+      throw new Error("Comparison and sound uploads are local-only. Export a portable project to include them.");
+    }
+    return {
+      sourceUrl,
+      title: item?.title || uploadedBlob?.name || "Shared meme",
+      provider: item?.provider || "local-media",
+      settings: {
+        textLayers,
+        strokes,
+        fontSizePercent,
+        transform,
+        effects: imageEffects,
+        timeline,
+        gifOptions,
+        outputPreset,
+        gifColorCount,
+        gifDithering,
+        imageOutputFormat: resolvedImageOutputFormat,
+        imageOutputQuality,
+        videoOutputFormat,
+        includeSourceAudio,
+      },
+    };
+  }
+
   async function copyEditLink() {
     setShareLinkFeedback("");
     try {
-      if (stitchBlob || soundEffectBlob) {
-        throw new Error("Comparison and sound uploads are local-only. Export a portable project to include them.");
-      }
-      const url = createMemeShareUrl({
-        sourceUrl,
-        title: item?.title || uploadedBlob?.name || "Shared meme",
-        provider: item?.provider || "local-media",
-        settings: {
-          textLayers,
-          strokes,
-          fontSizePercent,
-          transform,
-          effects: imageEffects,
-          timeline,
-          gifOptions,
-          outputPreset,
-          gifColorCount,
-          gifDithering,
-          imageOutputFormat: resolvedImageOutputFormat,
-          imageOutputQuality,
-          videoOutputFormat,
-          includeSourceAudio,
-        },
-      });
+      const url = createMemeShareUrl(getShareData());
       setShareLink(url);
       onHistory?.({
         action: "share-link",
@@ -2138,6 +2190,70 @@ export function MemeEditor({
       setShareLinkFeedback("Edit link copied. Anyone with the link can open this edit.");
     } catch (cause) {
       setShareLinkFeedback(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
+  async function copyEncryptedEditLink() {
+    setShareLinkFeedback("");
+    try {
+      const url = await createEncryptedMemeShareUrl(getShareData(), encryptedSharePassword);
+      setShareLink(url);
+      setQrImageUrl("");
+      setEncryptedSharePassword("");
+      if (typeof navigator.clipboard?.writeText !== "function") {
+        throw new Error("Clipboard access is unavailable. Copy the encrypted link from the field below.");
+      }
+      await navigator.clipboard.writeText(url);
+      setShareLinkFeedback("Encrypted link copied. Send the passphrase to the recipient separately.");
+    } catch (cause) {
+      setShareLinkFeedback(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
+  async function generateQrHandoff() {
+    setQrFeedback("");
+    try {
+      const url = shareLink || createMemeShareUrl(getShareData());
+      if (url.length > 2600) {
+        throw new Error("This link is too large for a reliable QR code. Simplify the edit or use the copyable link.");
+      }
+
+      async function copyWebhookPayload() {
+        setWebhookFeedback("");
+        try {
+          const caption = textLayers
+            .filter((layer) => layer.kind !== "image")
+            .map((layer) => layer.text.trim())
+            .filter(Boolean)
+            .join("\n");
+          const payload = buildMemeWebhookPayload(webhookPlatform, {
+            mediaUrl: webhookMediaUrl,
+            title: item?.title || uploadedBlob?.name || "Meme",
+            caption,
+            shareUrl: shareLink,
+          });
+          const serialized = JSON.stringify(payload, null, 2);
+          setWebhookPayload(serialized);
+          if (!navigator.clipboard?.writeText) {
+            throw new Error("Clipboard access is unavailable. Copy the payload from the field below.");
+          }
+          await navigator.clipboard.writeText(serialized);
+          setWebhookFeedback(`${webhookPlatform === "discord" ? "Discord" : "Slack"} JSON payload copied. No webhook request was sent.`);
+        } catch (cause) {
+          setWebhookFeedback(cause instanceof Error ? cause.message : String(cause));
+        }
+      }
+      const dataUrl = await QRCode.toDataURL(url, {
+        errorCorrectionLevel: "L",
+        margin: 1,
+        width: 240,
+      });
+      setShareLink(url);
+      setQrImageUrl(dataUrl);
+      setQrFeedback("Scan this code on your phone to open the edit link.");
+    } catch (cause) {
+      setQrImageUrl("");
+      setQrFeedback(cause instanceof Error ? cause.message : String(cause));
     }
   }
 
@@ -2252,7 +2368,11 @@ export function MemeEditor({
             else useUploadedFile(file);
           }}
           onPointerDown={startPreviewPointer}
-          onPointerMove={movePreviewPointer}
+          onPointerMove={(event) => {
+            movePreviewPointer(event);
+            collaborationCursorSenderRef.current?.(imagePoint(event));
+          }}
+          onPointerLeave={() => collaborationCursorSenderRef.current?.(null)}
           onPointerUp={endPreviewPointer}
           onPointerCancel={endPreviewPointer}
           onPaste={(event) => {
@@ -2384,6 +2504,15 @@ export function MemeEditor({
               aria-hidden="true"
             />
           )}
+          {remoteCursor && (
+            <div
+              className="meme-collaboration-cursor"
+              style={{ left: `${remoteCursor.x * 100}%`, top: `${remoteCursor.y * 100}%` }}
+              aria-hidden="true"
+            >
+              <span>{remoteCursor.name}</span>
+            </div>
+          )}
         </div>
         <p className="meme-editor-preview-note">
           {outputUrl
@@ -2514,7 +2643,7 @@ export function MemeEditor({
         {shareLinkFeedback && <p className="meme-editor-copy-feedback" role="status">{shareLinkFeedback}</p>}
         {shareLink && (
           <label className="meme-editor-field">
-            <span>Shareable edit URL (contains the settings and media URL)</span>
+            <span>Shareable edit URL</span>
             <input
               type="url"
               readOnly
@@ -2523,6 +2652,72 @@ export function MemeEditor({
             />
           </label>
         )}
+        <label className="meme-editor-field">
+          <span>Passphrase for an encrypted share link</span>
+          <input
+            type="password"
+            autoComplete="new-password"
+            minLength={12}
+            value={encryptedSharePassword}
+            onChange={(event) => setEncryptedSharePassword(event.target.value)}
+            placeholder="At least 12 non-space characters"
+          />
+        </label>
+        <button
+          className="meme-editor-secondary"
+          type="button"
+          onClick={copyEncryptedEditLink}
+          disabled={isExporting || encryptedSharePassword.trim().length < 12}
+        >
+          Copy password-protected link
+        </button>
+        <p className="meme-editor-preview-note">
+          Encryption runs in this browser. Send the passphrase to your recipient separately; it is not included in the link.
+        </p>
+        <button className="meme-editor-secondary" type="button" onClick={generateQrHandoff}>
+          Generate mobile QR handoff
+        </button>
+        {qrFeedback && <p className="meme-editor-copy-feedback" role="status">{qrFeedback}</p>}
+        {qrImageUrl && (
+          <figure className="meme-editor-qr">
+            <img src={qrImageUrl} alt="QR code for the current meme edit share link" />
+            <figcaption>Scan to open this edit on a phone. Local media files are not included.</figcaption>
+          </figure>
+        )}
+        <details className="meme-webhook-tools">
+          <summary>Discord / Slack webhook payload</summary>
+          <p>Creates copyable JSON only. Upload the finished media to a public HTTPS URL first; this app never sends the webhook.</p>
+          <label className="meme-editor-field">
+            <span>Payload format</span>
+            <select value={webhookPlatform} onChange={(event) => setWebhookPlatform(event.target.value)}>
+              <option value="discord">Discord</option>
+              <option value="slack">Slack</option>
+            </select>
+          </label>
+          <label className="meme-editor-field">
+            <span>Public HTTPS media URL</span>
+            <input
+              type="url"
+              inputMode="url"
+              value={webhookMediaUrl}
+              onChange={(event) => setWebhookMediaUrl(event.target.value)}
+              placeholder="https://example.com/finished-meme.gif"
+            />
+          </label>
+          <button type="button" onClick={copyWebhookPayload}>Copy webhook JSON</button>
+          {webhookFeedback && <p role="status">{webhookFeedback}</p>}
+          {webhookPayload && (
+            <label className="meme-editor-field">
+              <span>Copy-paste payload</span>
+              <textarea
+                readOnly
+                rows={7}
+                value={webhookPayload}
+                onFocus={(event) => event.target.select()}
+              />
+            </label>
+          )}
+        </details>
         <MemeCollaboration
           settings={{
             textLayers,
@@ -2541,6 +2736,10 @@ export function MemeEditor({
             includeSourceAudio,
           }}
           onReceiveSettings={applyCollaboratorSettings}
+          onRemoteCursor={setRemoteCursor}
+          registerCursorSender={registerCollaborationCursorSender}
+          createDraftFile={createDraftTransferFile}
+          onReceiveFile={receiveCollaboratorFile}
         />
         {mediaInfoError && <p className="meme-editor-error" role="status">{mediaInfoError}</p>}
         {(mediaInfo?.isGif || mediaInfo?.isVideo) && (

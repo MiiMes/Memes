@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import { isNewerCollaborationStamp } from "../services/memeCollaboration.js";
 import { normalizeMemeSettings } from "../services/memeShare.js";
 
 const MAX_SIGNAL_LENGTH = 100_000;
 const MAX_MESSAGE_BYTES = 256_000;
+const MAX_TRANSFER_BYTES = 30 * 1024 * 1024;
+const TRANSFER_CHUNK_BYTES = 16 * 1024;
+const CURSOR_INTERVAL_MS = 50;
+const REACTIONS = ["👍", "❤️", "😂", "🔥"];
 
 function waitForIceGathering(peer) {
   if (peer.iceGatheringState === "complete") return Promise.resolve();
@@ -45,11 +50,30 @@ function readSignal(value, expectedType) {
   return description;
 }
 
-export function MemeCollaboration({ settings, onReceiveSettings }) {
+function safePeerName(value) {
+  return typeof value === "string" ? value.trim().slice(0, 30) || "Collaborator" : "Collaborator";
+}
+
+export function MemeCollaboration({
+  settings,
+  onReceiveSettings,
+  onRemoteCursor = () => {},
+  registerCursorSender = () => {},
+  createDraftFile = null,
+  onReceiveFile = () => {},
+}) {
   const peerRef = useRef(null);
   const channelRef = useRef(null);
-  const lastSentRef = useRef("");
+  const settingsRef = useRef(settings);
+  const lastSentSettingsRef = useRef("");
   const signalOutputRef = useRef(null);
+  const transferInputRef = useRef(null);
+  const clockRef = useRef(0);
+  const acceptedStampRef = useRef(null);
+  const lastCursorSentAtRef = useRef(0);
+  const incomingFileRef = useRef(null);
+  const transferBusyRef = useRef(false);
+  const pendingTransferRef = useRef(null);
   const [mode, setMode] = useState("host");
   const [stunServer, setStunServer] = useState("");
   const [signalInput, setSignalInput] = useState("");
@@ -57,6 +81,236 @@ export function MemeCollaboration({ settings, onReceiveSettings }) {
   const [connectionState, setConnectionState] = useState("not connected");
   const [feedback, setFeedback] = useState("");
   const [isWorking, setIsWorking] = useState(false);
+  const [displayName, setDisplayName] = useState("Collaborator");
+  const [chatText, setChatText] = useState("");
+  const [messages, setMessages] = useState([]);
+  const [reactionCounts, setReactionCounts] = useState({});
+  const [transferStatus, setTransferStatus] = useState("");
+
+  useEffect(() => {
+    registerCursorSender(sendCursor);
+    return () => registerCursorSender(null);
+  }, [registerCursorSender]);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+    const channel = channelRef.current;
+    if (!channel || channel.readyState !== "open") return;
+    try {
+      broadcastSettings();
+    } catch (cause) {
+      setFeedback(`Editor settings could not be sent. ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  }, [settings]);
+
+  useEffect(() => () => {
+    channelRef.current?.close();
+    peerRef.current?.close();
+  }, []);
+
+  function sendMessage(message) {
+    const channel = channelRef.current;
+    if (!channel || channel.readyState !== "open") {
+      throw new Error("Connect to a collaborator before sending.");
+    }
+    const serialized = JSON.stringify(message);
+    if (new TextEncoder().encode(serialized).byteLength > MAX_MESSAGE_BYTES) {
+      throw new Error("This collaboration message is too large.");
+    }
+    channel.send(serialized);
+  }
+
+  function broadcastSettings() {
+    const serializedSettings = JSON.stringify(settingsRef.current);
+    if (serializedSettings === lastSentSettingsRef.current) return;
+    const stamp = {
+      clock: Math.max(clockRef.current, acceptedStampRef.current?.clock ?? 0) + 1,
+      actor: peerIdRef.current,
+    };
+    sendMessage({ type: "settings", stamp, settings: settingsRef.current });
+    clockRef.current = stamp.clock;
+    acceptedStampRef.current = stamp;
+    lastSentSettingsRef.current = serializedSettings;
+  }
+
+  const peerIdRef = useRef(
+    globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
+  const displayNameRef = useRef(displayName);
+  useEffect(() => {
+    displayNameRef.current = displayName;
+  }, [displayName]);
+
+  function addChatMessage(message) {
+    setMessages((current) => [...current, message].slice(-50));
+  }
+
+  function handleBinaryChunk(data) {
+    const file = incomingFileRef.current;
+    if (!file || !(data instanceof ArrayBuffer)) {
+      setFeedback("Ignored unexpected binary data from the peer.");
+      return;
+    }
+    if (data.byteLength < 1 || data.byteLength > TRANSFER_CHUNK_BYTES) {
+      incomingFileRef.current = null;
+      setTransferStatus("");
+      setFeedback("An incoming file chunk had an invalid size and was discarded.");
+      return;
+    }
+    if (file.received + data.byteLength > file.size) {
+      incomingFileRef.current = null;
+      setTransferStatus("");
+      setFeedback("The incoming file exceeded its declared size and was discarded.");
+      return;
+    }
+    file.chunks.push(data);
+    file.received += data.byteLength;
+    setTransferStatus(`Receiving ${file.name} · ${Math.round((file.received / file.size) * 100)}%`);
+  }
+
+  function attachChannel(peer, channel) {
+    channelRef.current = channel;
+    channel.binaryType = "arraybuffer";
+    channel.bufferedAmountLowThreshold = 64 * 1024;
+    channel.addEventListener("open", () => {
+      setConnectionState("connected");
+      setFeedback("Connected. Settings sync directly; chat and file transfers use WebRTC-encrypted data channels.");
+      lastSentSettingsRef.current = "";
+      try {
+        broadcastSettings();
+      } catch (cause) {
+        setFeedback(`Initial editor settings could not be sent. ${cause instanceof Error ? cause.message : String(cause)}`);
+      }
+    });
+    channel.addEventListener("close", () => {
+      setConnectionState(peer.connectionState);
+      incomingFileRef.current = null;
+      setTransferStatus("");
+      onRemoteCursor(null);
+      if (pendingTransferRef.current) {
+        globalThis.clearTimeout(pendingTransferRef.current.timeout);
+        pendingTransferRef.current.reject(new Error("The collaboration connection closed before file transfer."));
+        pendingTransferRef.current = null;
+      }
+    });
+    channel.addEventListener("error", () => {
+      setFeedback("The peer data channel reported an error.");
+    });
+    channel.addEventListener("message", (event) => {
+      if (event.data instanceof ArrayBuffer) {
+        handleBinaryChunk(event.data);
+        return;
+      }
+      if (typeof event.data !== "string" || event.data.length > MAX_MESSAGE_BYTES) {
+        setFeedback("Ignored an invalid or oversized collaboration message.");
+        return;
+      }
+      try {
+        const message = JSON.parse(event.data);
+        if (message?.type === "settings") {
+          const stamp = message.stamp ?? {
+            clock: (acceptedStampRef.current?.clock ?? 0) + 1,
+            actor: "legacy-peer",
+          };
+          if (!isNewerCollaborationStamp(stamp, acceptedStampRef.current)) return;
+          const normalized = normalizeMemeSettings(message.settings);
+          acceptedStampRef.current = stamp;
+          clockRef.current = Math.max(clockRef.current, stamp.clock);
+          settingsRef.current = normalized;
+          lastSentSettingsRef.current = JSON.stringify(normalized);
+          onReceiveSettings(normalized);
+          setFeedback("Received a synchronized canvas update.");
+          return;
+        }
+        if (message?.type === "cursor") {
+          if (
+            !Number.isFinite(message.x) ||
+            !Number.isFinite(message.y) ||
+            message.x < 0 ||
+            message.x > 1 ||
+            message.y < 0 ||
+            message.y > 1
+          ) throw new Error("The peer cursor position is invalid.");
+          onRemoteCursor({ x: message.x, y: message.y, name: safePeerName(message.name) });
+          return;
+        }
+        if (message?.type === "cursor-leave") {
+          onRemoteCursor(null);
+          return;
+        }
+        if (message?.type === "chat") {
+          if (typeof message.text !== "string" || !message.text.trim() || message.text.length > 500) {
+            throw new Error("The peer chat message is invalid.");
+          }
+          addChatMessage({
+            id: `${Date.now()}-${Math.random()}`,
+            name: safePeerName(message.name),
+            text: message.text.trim(),
+            mine: false,
+          });
+          return;
+        }
+        if (message?.type === "reaction") {
+          if (!REACTIONS.includes(message.emoji)) throw new Error("The peer reaction is unsupported.");
+          setReactionCounts((current) => ({
+            ...current,
+            [message.emoji]: Math.min(999, (current[message.emoji] ?? 0) + 1),
+          }));
+          return;
+        }
+        if (message?.type === "file-response") {
+          const pending = pendingTransferRef.current;
+          if (pending && message.id === pending.id) {
+            globalThis.clearTimeout(pending.timeout);
+            pendingTransferRef.current = null;
+            if (message.accepted === true) pending.resolve();
+            else pending.reject(new Error("The collaborator cannot receive a file right now."));
+          }
+          return;
+        }
+        if (message?.type === "file-start") {
+          if (
+            typeof message.id !== "string" ||
+            typeof message.name !== "string" ||
+            typeof message.mimeType !== "string" ||
+            !Number.isSafeInteger(message.size) ||
+            message.size < 1 ||
+            message.size > MAX_TRANSFER_BYTES
+          ) throw new Error("The incoming file is invalid or larger than 30 MB.");
+          if (incomingFileRef.current || transferBusyRef.current) {
+            sendMessage({ type: "file-response", id: message.id, accepted: false });
+            return;
+          }
+          incomingFileRef.current = {
+            id: message.id,
+            name: message.name.slice(0, 160),
+            mimeType: message.mimeType.slice(0, 120),
+            size: message.size,
+            chunks: [],
+            received: 0,
+          };
+          sendMessage({ type: "file-response", id: message.id, accepted: true });
+          setTransferStatus(`Receiving ${message.name} · 0%`);
+          return;
+        }
+        if (message?.type === "file-end") {
+          const file = incomingFileRef.current;
+          if (!file || message.id !== file.id || file.received !== file.size) {
+            incomingFileRef.current = null;
+            throw new Error("The received file is incomplete and was discarded.");
+          }
+          const received = new File(file.chunks, file.name, { type: file.mimeType });
+          incomingFileRef.current = null;
+          setTransferStatus(`Received ${file.name}.`);
+          onReceiveFile(received);
+          return;
+        }
+        throw new Error("Unknown collaboration message.");
+      } catch (cause) {
+        setFeedback(`Incoming collaboration data was rejected. ${cause instanceof Error ? cause.message : String(cause)}`);
+      }
+    });
+  }
 
   function makePeer() {
     if (typeof globalThis.RTCPeerConnection !== "function") {
@@ -73,55 +327,6 @@ export function MemeCollaboration({ settings, onReceiveSettings }) {
     peerRef.current = peer;
     return peer;
   }
-
-  function attachChannel(peer, channel) {
-    channelRef.current = channel;
-    channel.addEventListener("open", () => {
-      setConnectionState("connected");
-      setFeedback("Connected. Editor settings are syncing directly between browsers.");
-      lastSentRef.current = "";
-    });
-    channel.addEventListener("close", () => setConnectionState(peer.connectionState));
-    channel.addEventListener("error", () => {
-      setFeedback("The peer data channel reported an error.");
-    });
-    channel.addEventListener("message", (event) => {
-      if (typeof event.data !== "string" || event.data.length > MAX_MESSAGE_BYTES) {
-        setFeedback("Ignored an invalid or oversized collaboration message.");
-        return;
-      }
-      try {
-        const message = JSON.parse(event.data);
-        if (message?.type !== "settings") throw new Error("Unknown collaboration message.");
-        onReceiveSettings(normalizeMemeSettings(message.settings));
-        setFeedback("Received updated editor settings from your collaborator.");
-      } catch (cause) {
-        setFeedback(`Incoming editor settings were rejected. ${cause instanceof Error ? cause.message : String(cause)}`);
-      }
-    });
-  }
-
-  useEffect(() => {
-    const channel = channelRef.current;
-    if (!channel || channel.readyState !== "open") return;
-    const message = JSON.stringify({ type: "settings", settings });
-    if (message === lastSentRef.current) return;
-    if (new TextEncoder().encode(message).byteLength > MAX_MESSAGE_BYTES) {
-      setFeedback("These settings are too large to sync; simplify drawing layers and try again.");
-      return;
-    }
-    try {
-      channel.send(message);
-      lastSentRef.current = message;
-    } catch (cause) {
-      setFeedback(`Editor settings could not be sent. ${cause instanceof Error ? cause.message : String(cause)}`);
-    }
-  }, [settings]);
-
-  useEffect(() => () => {
-    channelRef.current?.close();
-    peerRef.current?.close();
-  }, []);
 
   async function createInvitation() {
     setIsWorking(true);
@@ -191,24 +396,172 @@ export function MemeCollaboration({ settings, onReceiveSettings }) {
     }
   }
 
+  function sendChat(event) {
+    event.preventDefault();
+    const text = chatText.trim();
+    if (!text) return;
+    try {
+      sendMessage({ type: "chat", name: safePeerName(displayName), text: text.slice(0, 500) });
+      addChatMessage({
+        id: `${Date.now()}-${Math.random()}`,
+        name: safePeerName(displayName),
+        text: text.slice(0, 500),
+        mine: true,
+      });
+      setChatText("");
+    } catch (cause) {
+      setFeedback(`Chat message could not be sent. ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  }
+
+  function sendReaction(emoji) {
+    try {
+      sendMessage({ type: "reaction", emoji });
+      setReactionCounts((current) => ({
+        ...current,
+        [emoji]: Math.min(999, (current[emoji] ?? 0) + 1),
+      }));
+    } catch (cause) {
+      setFeedback(`Reaction could not be sent. ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  }
+
+  async function waitForBuffer(channel) {
+    if (channel.bufferedAmount <= 128 * 1024) return;
+    await new Promise((resolve, reject) => {
+      const cleanup = () => {
+        globalThis.clearTimeout(timeout);
+        channel.removeEventListener("bufferedamountlow", onLow);
+        channel.removeEventListener("close", onClose);
+      };
+      const timeout = globalThis.setTimeout(() => {
+        cleanup();
+        reject(new Error("File transfer stalled while waiting for the peer."));
+      }, 30_000);
+      const onLow = () => {
+        cleanup();
+        resolve();
+      };
+      const onClose = () => {
+        cleanup();
+        reject(new Error("The collaboration connection closed during file transfer."));
+      };
+      channel.addEventListener("bufferedamountlow", onLow, { once: true });
+      channel.addEventListener("close", onClose, { once: true });
+      if (channel.bufferedAmount <= channel.bufferedAmountLowThreshold) onLow();
+    });
+  }
+
+  async function sendFile(file) {
+    if (transferBusyRef.current || incomingFileRef.current) {
+      setTransferStatus("A file transfer is already in progress.");
+      return;
+    }
+    if (!(file instanceof Blob) || file.size < 1 || file.size > MAX_TRANSFER_BYTES) {
+      setTransferStatus("Choose a non-empty draft or media file under 30 MB.");
+      return;
+    }
+    const channel = channelRef.current;
+    if (!channel || channel.readyState !== "open") {
+      setTransferStatus("Connect to a collaborator before sending a file.");
+      return;
+    }
+    transferBusyRef.current = true;
+    setTransferStatus(`Preparing ${file.name || "file"}…`);
+    try {
+      const transferId = globalThis.crypto?.randomUUID?.() ??
+        `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      await new Promise((resolve, reject) => {
+        const timeout = globalThis.setTimeout(() => {
+        pendingTransferRef.current = null;
+        reject(new Error("Timed out waiting for the collaborator to accept the file."));
+        }, 15_000);
+        pendingTransferRef.current = { id: transferId, resolve, reject, timeout };
+        sendMessage({
+        type: "file-start",
+        id: transferId,
+        name: (file.name || "meme-file").slice(0, 160),
+        mimeType: file.type || "application/octet-stream",
+        size: file.size,
+        });
+      });
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      for (let offset = 0; offset < bytes.length; offset += TRANSFER_CHUNK_BYTES) {
+        await waitForBuffer(channel);
+        if (channel.readyState !== "open") throw new Error("The collaboration connection closed during transfer.");
+        channel.send(bytes.slice(offset, offset + TRANSFER_CHUNK_BYTES));
+        setTransferStatus(`Sending ${file.name || "file"} · ${Math.round(((offset + TRANSFER_CHUNK_BYTES) / file.size) * 100)}%`);
+      }
+      sendMessage({ type: "file-end", id: transferId });
+      setTransferStatus(`Sent ${file.name || "file"}.`);
+    } catch (cause) {
+      setTransferStatus(`File transfer failed. ${cause instanceof Error ? cause.message : String(cause)}`);
+    } finally {
+      if (pendingTransferRef.current) {
+        globalThis.clearTimeout(pendingTransferRef.current.timeout);
+        pendingTransferRef.current = null;
+      }
+      transferBusyRef.current = false;
+    }
+  }
+
+  async function sendCurrentDraft() {
+    try {
+      if (!createDraftFile) throw new Error("Current draft export is unavailable.");
+      await sendFile(await createDraftFile());
+    } catch (cause) {
+      setTransferStatus(`Draft could not be prepared. ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  }
+
+  function sendCursor(position) {
+    const channel = channelRef.current;
+    if (!channel || channel.readyState !== "open") return;
+    const now = Date.now();
+    if (position && now - lastCursorSentAtRef.current < CURSOR_INTERVAL_MS) return;
+    lastCursorSentAtRef.current = now;
+    try {
+      if (position) {
+        sendMessage({
+          type: "cursor",
+          x: Math.max(0, Math.min(1, position.x)),
+          y: Math.max(0, Math.min(1, position.y)),
+          name: safePeerName(displayNameRef.current),
+        });
+      } else {
+        sendMessage({ type: "cursor-leave" });
+      }
+    } catch (cause) {
+      setFeedback(`Cursor update could not be sent. ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  }
+
   function closeRoom() {
     channelRef.current?.close();
     peerRef.current?.close();
     channelRef.current = null;
     peerRef.current = null;
-    lastSentRef.current = "";
+    lastSentSettingsRef.current = "";
+    acceptedStampRef.current = null;
+    clockRef.current = 0;
+    incomingFileRef.current = null;
+    if (pendingTransferRef.current) {
+      globalThis.clearTimeout(pendingTransferRef.current.timeout);
+      pendingTransferRef.current.reject(new Error("The collaboration room was closed."));
+      pendingTransferRef.current = null;
+    }
     setSignalOutput("");
     setConnectionState("not connected");
+    setMessages([]);
+    setReactionCounts({});
+    setTransferStatus("");
+    onRemoteCursor(null);
     setFeedback("Collaboration room closed.");
   }
 
   function changeMode(nextMode) {
     if (nextMode === mode) return;
-    channelRef.current?.close();
-    peerRef.current?.close();
-    channelRef.current = null;
-    peerRef.current = null;
-    lastSentRef.current = "";
+    closeRoom();
     setSignalInput("");
     setSignalOutput("");
     setConnectionState("not connected");
@@ -220,9 +573,14 @@ export function MemeCollaboration({ settings, onReceiveSettings }) {
     <details className="meme-collaboration">
       <summary>Collaborate live</summary>
       <p>
-        Exchange an offer and answer manually; editor settings then sync peer-to-peer.
-        No room server receives your edits. Both people must open the same media first.
+        Exchange an offer and answer manually; editor settings, cursor, chat,
+        reactions, and files then sync peer-to-peer. Data channels are encrypted
+        by WebRTC. Both people must open the same media first.
       </p>
+      <label className="meme-editor-field">
+        <span>Display name</span>
+        <input value={displayName} maxLength={30} onChange={(event) => setDisplayName(event.target.value)} />
+      </label>
       <label className="meme-editor-field">
         <span>Optional STUN server for connecting across networks</span>
         <input
@@ -290,6 +648,57 @@ export function MemeCollaboration({ settings, onReceiveSettings }) {
         </button>
       ) : (
         <p className="meme-collaboration-note">After creating an answer, send it back to the room creator.</p>
+      )}
+      {connectionState === "connected" && (
+        <section className="meme-collaboration-live" aria-label="Live collaboration tools">
+          <form onSubmit={sendChat}>
+            <label className="meme-editor-field">
+              <span>Encrypted room chat</span>
+              <div className="meme-collaboration-chat">
+                {messages.map((message) => (
+                  <p key={message.id} className={message.mine ? "mine" : ""}>
+                    <strong>{message.name}:</strong> {message.text}
+                  </p>
+                ))}
+              </div>
+              <input
+                value={chatText}
+                maxLength={500}
+                onChange={(event) => setChatText(event.target.value)}
+                placeholder="Message your collaborator"
+              />
+            </label>
+            <button type="submit" disabled={!chatText.trim()}>Send message</button>
+          </form>
+          <div className="meme-collaboration-reactions" aria-label="Live reactions">
+            {REACTIONS.map((emoji) => (
+              <button key={emoji} type="button" onClick={() => sendReaction(emoji)}>
+                {emoji} {reactionCounts[emoji] ?? 0}
+              </button>
+            ))}
+          </div>
+          <div className="meme-collaboration-transfer">
+            {createDraftFile && (
+              <button type="button" onClick={sendCurrentDraft} disabled={Boolean(transferStatus.startsWith("Sending"))}>
+                Send current draft
+              </button>
+            )}
+            <button type="button" onClick={() => transferInputRef.current?.click()}>
+              Send draft or media file
+            </button>
+            <input
+              ref={transferInputRef}
+              type="file"
+              accept=".meme,image/*,video/*"
+              hidden
+              onChange={(event) => {
+                if (event.target.files?.[0]) void sendFile(event.target.files[0]);
+                event.target.value = "";
+              }}
+            />
+            {transferStatus && <p role="status">{transferStatus}</p>}
+          </div>
+        </section>
       )}
       <p className="meme-collaboration-status" role="status">
         Connection: {connectionState}

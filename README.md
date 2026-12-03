@@ -78,6 +78,22 @@ chroma key with preview color sampling, image/video comparison stitching, and
 short-video sound-effect mixing. Comparison media and audio are local-only and
 are bundled in portable project files; share links do not include those assets.
 
+Live collaboration uses manually exchanged WebRTC offers and answers. Once
+connected, peers can see each other's canvas cursor, chat over the encrypted
+data channel, react, synchronize canvas snapshots/undo-redo with deterministic
+last-writer-wins conflict resolution, and transfer a project or media file up
+to 30 MB. Both peers must open the same source media first. Optional STUN can
+help peers connect across networks; no room server is provided. Share links can
+be encrypted locally with a passphrase (send the passphrase separately), and a
+local QR code can hand off a supported HTTPS share link to a phone. Local media
+files are not included in share links or QR codes. Discord and Slack webhook
+tools only create copyable JSON payloads; they do not send requests.
+
+Publishing to Nostr, ActivityPub/Fediverse, Matrix, or Bluesky, IPFS pinning,
+WebTorrent swarms, and public DHT room discovery are not included in this
+browser-only build. Those features need externally hosted protocol services,
+trackers, gateways, or account credentials.
+
 Batch variations render up to four alternate captions. Caption suggestions can
 use the browser's built-in on-device multimodal `LanguageModel` API to inspect
 the current image or video frame; the media is not uploaded. Face placement

@@ -2,7 +2,9 @@ import { MEME_FONT_FAMILIES } from "../constants/memeFonts.js";
 import LZString from "lz-string";
 
 const MAX_SHARE_LENGTH = 12_000;
+const MAX_ENCRYPTED_SHARE_LENGTH = 32_000;
 const MAX_SHARE_PAYLOAD_LENGTH = 256_000;
+const SHARE_KEY_DERIVATION_ITERATIONS = 310_000;
 const MAX_TEXT_LAYERS = 40;
 const MAX_IMAGE_LAYER_LENGTH = 4 * 1024 * 1024 + 128;
 const MAX_IMAGE_LAYER_DATA = 8 * 1024 * 1024 + 1024;
@@ -32,6 +34,94 @@ function decodeBase64Url(value) {
   const binary = atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="));
   const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
   return new TextDecoder().decode(bytes);
+}
+
+function encodeBytesBase64Url(bytes) {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function decodeBase64UrlBytes(value) {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="));
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+function createSharePayload({ sourceUrl, title, provider, settings }) {
+  let source;
+  try {
+    source = new URL(sourceUrl);
+  } catch {
+    throw new Error("A public HTTPS image URL is required to create a share link.");
+  }
+  if (source.protocol !== "https:" || source.username || source.password) {
+    throw new Error("Only public HTTPS media can be shared in a link. Use a project file for local uploads.");
+  }
+  return {
+    version: 1,
+    sourceUrl: source.href,
+    title: typeof title === "string" ? title.slice(0, 100) : "Shared meme",
+    provider: typeof provider === "string" ? provider.slice(0, 40) : "shared-link",
+    settings: normalizeMemeSettings(settings),
+  };
+}
+
+function createSharedItem(payload) {
+  if (payload?.version !== 1 || typeof payload.sourceUrl !== "string") {
+    throw new Error("This share link is not a supported meme edit.");
+  }
+  const source = new URL(payload.sourceUrl);
+  if (source.protocol !== "https:" || source.username || source.password) {
+    throw new Error("The share link must use a public HTTPS media URL.");
+  }
+  return {
+    item: {
+      id: `shared-${source.href}`,
+      title: typeof payload.title === "string" ? payload.title.slice(0, 100) : "Shared meme",
+      imageUrl: source.href,
+      provider: typeof payload.provider === "string" ? payload.provider.slice(0, 40) : "shared-link",
+      kind: "gif",
+    },
+    settings: normalizeMemeSettings(payload.settings),
+    error: "",
+  };
+}
+
+function createShareUrl(token, parameter, currentUrl, maxLength = MAX_SHARE_LENGTH) {
+  const shareUrl = new URL(currentUrl);
+  shareUrl.hash = `#/editor?${parameter}=${token}`;
+  if (shareUrl.href.length > maxLength) {
+    throw new Error("This edit is too detailed for a share link. Export a portable project instead.");
+  }
+  return shareUrl.href;
+}
+
+async function deriveShareKey(password, salt, usages) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error("Web Crypto is unavailable in this browser.");
+  }
+  const material = await globalThis.crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password.normalize("NFKC")),
+    "PBKDF2",
+    false,
+    ["deriveKey"],
+  );
+  return globalThis.crypto.subtle.deriveKey(
+    {
+      name: "PBKDF2",
+      salt,
+      iterations: SHARE_KEY_DERIVATION_ITERATIONS,
+      hash: "SHA-256",
+    },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    usages,
+  );
 }
 
 function normalizeTextLayer(layer) {
@@ -212,33 +302,99 @@ export function normalizeMemeSettings(settings) {
 }
 
 export function createMemeShareUrl({ sourceUrl, title, provider, settings }, currentUrl = globalThis.location.href) {
-  let source;
-  try {
-    source = new URL(sourceUrl);
-  } catch {
-    throw new Error("A public HTTPS image URL is required to create a share link.");
-  }
-  if (source.protocol !== "https:" || source.username || source.password) {
-    throw new Error("Only public HTTPS media can be shared in a link. Use a project file for local uploads.");
-  }
-  const payload = {
-    version: 1,
-    sourceUrl: source.href,
-    title: typeof title === "string" ? title.slice(0, 100) : "Shared meme",
-    provider: typeof provider === "string" ? provider.slice(0, 40) : "shared-link",
-    settings: normalizeMemeSettings(settings),
-  };
+  const payload = createSharePayload({ sourceUrl, title, provider, settings });
   const token = `lz1.${LZString.compressToEncodedURIComponent(JSON.stringify(payload))}`;
-  const shareUrl = new URL(currentUrl);
-  shareUrl.hash = `#/editor?share=${token}`;
-  if (shareUrl.href.length > MAX_SHARE_LENGTH) {
-    throw new Error("This edit is too detailed for a share link. Export a portable project instead.");
+  return createShareUrl(token, "share", currentUrl);
+}
+
+export async function createEncryptedMemeShareUrl(
+  data,
+  password,
+  currentUrl = globalThis.location.href,
+) {
+  if (typeof password !== "string" || password.trim().length < 12) {
+    throw new Error("Choose a passphrase with at least 12 non-space characters.");
   }
-  return shareUrl.href;
+  const serialized = JSON.stringify(createSharePayload(data));
+  if (serialized.length > MAX_SHARE_PAYLOAD_LENGTH) {
+    throw new Error("This edit contains too much data to encrypt into a share link.");
+  }
+  if (!globalThis.crypto?.getRandomValues) {
+    throw new Error("Web Crypto is unavailable in this browser.");
+  }
+  const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveShareKey(password, salt, ["encrypt"]);
+  const compressed = LZString.compressToUint8Array(serialized);
+  const ciphertext = await globalThis.crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    key,
+    compressed,
+  );
+  const envelope = JSON.stringify({
+    version: 1,
+    salt: encodeBytesBase64Url(salt),
+    iv: encodeBytesBase64Url(iv),
+    ciphertext: encodeBytesBase64Url(new Uint8Array(ciphertext)),
+  });
+  const token = `enc1.${encodeBytesBase64Url(new TextEncoder().encode(envelope))}`;
+  return createShareUrl(token, "secure", currentUrl, MAX_ENCRYPTED_SHARE_LENGTH);
+}
+
+export async function decryptMemeShareToken(token, password) {
+  if (typeof token !== "string" || !token.startsWith("enc1.") || token.length > MAX_ENCRYPTED_SHARE_LENGTH) {
+    throw new Error("This encrypted share link is invalid or too large.");
+  }
+  if (typeof password !== "string" || !password.trim()) {
+    throw new Error("Enter the passphrase used to protect this link.");
+  }
+  let envelope;
+  try {
+    envelope = JSON.parse(new TextDecoder().decode(decodeBase64UrlBytes(token.slice(5))));
+  } catch (cause) {
+    throw new Error("The encrypted share link is malformed.", { cause });
+  }
+  if (envelope?.version !== 1 || typeof envelope.salt !== "string" ||
+    typeof envelope.iv !== "string" || typeof envelope.ciphertext !== "string") {
+    throw new Error("The encrypted share link has an unsupported format.");
+  }
+  const salt = decodeBase64UrlBytes(envelope.salt);
+  const iv = decodeBase64UrlBytes(envelope.iv);
+  const ciphertext = decodeBase64UrlBytes(envelope.ciphertext);
+  if (salt.length !== 16 || iv.length !== 12 || ciphertext.length > MAX_SHARE_PAYLOAD_LENGTH) {
+    throw new Error("The encrypted share link contains invalid cryptographic data.");
+  }
+  try {
+    const key = await deriveShareKey(password, salt, ["decrypt"]);
+    const compressed = await globalThis.crypto.subtle.decrypt(
+      { name: "AES-GCM", iv },
+      key,
+      ciphertext,
+    );
+    const serialized = LZString.decompressFromUint8Array(new Uint8Array(compressed));
+    if (typeof serialized !== "string" || serialized.length > MAX_SHARE_PAYLOAD_LENGTH) {
+      throw new Error("The decrypted share data is invalid or too large.");
+    }
+    return createSharedItem(JSON.parse(serialized));
+  } catch (cause) {
+    throw new Error("Could not decrypt this link. Check the passphrase and try again.", { cause });
+  }
 }
 
 export function readMemeShareFromHash(hash = globalThis.location?.hash ?? "") {
   const params = new URLSearchParams(hash.split("?").slice(1).join("?"));
+  const encryptedToken = params.get("secure");
+  if (encryptedToken) {
+    if (!encryptedToken.startsWith("enc1.") || encryptedToken.length > MAX_ENCRYPTED_SHARE_LENGTH) {
+      return {
+        item: null,
+        settings: null,
+        encryptedToken: "",
+        error: "Encrypted share link is invalid or too large.",
+      };
+    }
+    return { item: null, settings: null, error: "", encryptedToken };
+  }
   const token = params.get("share");
   if (!token) return { item: null, settings: null, error: "" };
   try {
@@ -252,25 +408,7 @@ export function readMemeShareFromHash(hash = globalThis.location?.hash ?? "") {
     if (serialized.length > MAX_SHARE_PAYLOAD_LENGTH) {
       throw new Error("This share link contains too much editor data.");
     }
-    const payload = JSON.parse(serialized);
-    if (payload?.version !== 1 || typeof payload.sourceUrl !== "string") {
-      throw new Error("This share link is not a supported meme edit.");
-    }
-    const source = new URL(payload.sourceUrl);
-    if (source.protocol !== "https:" || source.username || source.password) {
-      throw new Error("The share link must use a public HTTPS media URL.");
-    }
-    return {
-      item: {
-        id: `shared-${source.href}`,
-        title: typeof payload.title === "string" ? payload.title.slice(0, 100) : "Shared meme",
-        imageUrl: source.href,
-        provider: typeof payload.provider === "string" ? payload.provider.slice(0, 40) : "shared-link",
-        kind: "gif",
-      },
-      settings: normalizeMemeSettings(payload.settings),
-      error: "",
-    };
+    return createSharedItem(JSON.parse(serialized));
   } catch (cause) {
     return {
       item: null,

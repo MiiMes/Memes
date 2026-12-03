@@ -251,6 +251,25 @@ h1, h2, h3, p { margin-top: 0; }
 .meme-collaboration-mode { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .meme-collaboration-mode button { min-height: 36px; border: 1px solid #e4e3e1; border-radius: 6px; background: white; font-size: 11px; }
 .meme-collaboration-mode button[aria-pressed="true"] { border-color: var(--coral); background: #fff1ed; }
+.meme-collaboration-live { display: grid; gap: 12px; padding-top: 8px; border-top: 1px solid #e8e7e5; }
+.meme-collaboration-chat { display: grid; gap: 4px; max-height: 140px; overflow: auto; padding: 8px; border: 1px solid #e8e7e5; border-radius: 6px; background: #faf9f8; }
+.meme-collaboration-chat p { margin: 0; overflow-wrap: anywhere; }
+.meme-collaboration-chat p.mine { color: #a13d30; }
+.meme-collaboration-reactions { display: flex; flex-wrap: wrap; gap: 6px; }
+.meme-collaboration-transfer { display: grid; gap: 7px; }
+.meme-collaboration-transfer p { margin: 0; overflow-wrap: anywhere; }
+.meme-editor-qr { display: grid; justify-items: center; gap: 7px; margin: 0; padding: 12px; border: 1px solid #e8e7e5; border-radius: 7px; background: white; text-align: center; }
+.meme-editor-qr img { width: min(100%, 240px); height: auto; image-rendering: pixelated; }
+.meme-editor-qr figcaption { color: #77767a; font-size: 10px; line-height: 1.4; }
+.meme-webhook-tools { display: grid; gap: 10px; padding: 12px; border: 1px solid #e8e7e5; border-radius: 7px; color: #555357; font-size: 11px; }
+.meme-webhook-tools summary { cursor: pointer; color: #272628; font-weight: 700; }
+.meme-webhook-tools > p { margin: 0; color: #858387; line-height: 1.5; }
+.meme-encrypted-share-unlock { display: grid; gap: 12px; max-width: 440px; margin: 30px auto; padding: 20px; border: 1px solid #e8e7e5; border-radius: 11px; background: white; }
+.meme-encrypted-share-unlock h2, .meme-encrypted-share-unlock p { margin: 0; }
+.meme-encrypted-share-unlock h2 { font: 600 22px "Space Grotesk", sans-serif; }
+.meme-encrypted-share-unlock p { color: #77767a; font-size: 12px; line-height: 1.5; }
+.meme-collaboration-cursor { position: absolute; z-index: 8; width: 0; height: 0; border-top: 13px solid #ff765f; border-right: 8px solid transparent; filter: drop-shadow(0 1px 2px #0008); pointer-events: none; }
+.meme-collaboration-cursor span { position: absolute; top: 10px; left: 6px; padding: 2px 6px; border-radius: 4px; color: white; background: #a13d30; font-size: 10px; white-space: nowrap; }
 .meme-editor-controls .eyebrow { margin-bottom: 5px; }
 .meme-editor-controls h2 { margin: 0; font: 600 24px "Space Grotesk", sans-serif; letter-spacing: -1px; }
 .meme-editor-upload { display: grid; gap: 7px; padding: 12px; border: 1px dashed #d6d3d0; border-radius: 7px; color: #555357; background: #faf9f8; font-size: 11px; font-weight: 700; }

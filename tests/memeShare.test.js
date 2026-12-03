@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createMemeShareUrl, readMemeShareFromHash } from "../src/ui/services/memeShare.js";
+import {
+  createEncryptedMemeShareUrl,
+  createMemeShareUrl,
+  decryptMemeShareToken,
+  readMemeShareFromHash,
+} from "../src/ui/services/memeShare.js";
 
 const settings = {
   textLayers: Array.from({ length: 20 }, (_, index) => ({
@@ -73,6 +78,39 @@ test("compressed share links round-trip all bounded editor settings", () => {
   assert.equal(opened.settings.imageOutputQuality, 0.75);
   assert.equal(opened.settings.textLayers[0].animation, "none");
   assert.ok(url.includes("share=lz1."));
+});
+
+test("encrypted share links hide settings and unlock only with the passphrase", async () => {
+  const url = await createEncryptedMemeShareUrl({
+    sourceUrl: "https://media.example.test/source.gif",
+    title: "Secret edit",
+    provider: "test",
+    settings,
+  }, "correct horse battery staple", "https://miimes.example.test/Memes/");
+  const pending = readMemeShareFromHash(new URL(url).hash);
+  const opened = await decryptMemeShareToken(pending.encryptedToken, "correct horse battery staple");
+
+  assert.equal(pending.item, null);
+  assert.equal(pending.error, "");
+  assert.ok(pending.encryptedToken);
+  assert.equal(url.includes("Secret%20edit"), false);
+  assert.equal(opened.item.title, "Secret edit");
+  assert.equal(opened.settings.outputPreset, "square");
+  await assert.rejects(
+    decryptMemeShareToken(pending.encryptedToken, "wrong passphrase"),
+    /Could not decrypt/,
+  );
+});
+
+test("encrypted share links require a strong passphrase", async () => {
+  await assert.rejects(
+    createEncryptedMemeShareUrl({
+      sourceUrl: "https://media.example.test/source.gif",
+      title: "Edit",
+      settings,
+    }, "short", "https://miimes.example.test/Memes/"),
+    /at least 12/,
+  );
 });
 
 test("share reader continues to open legacy base64url links", () => {
