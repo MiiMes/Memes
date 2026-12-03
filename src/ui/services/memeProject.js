@@ -1,4 +1,6 @@
 const MAX_PROJECT_BYTES = 30 * 1024 * 1024;
+const MAX_IMAGE_LAYER_BYTES = 3 * 1024 * 1024;
+const MAX_IMAGE_LAYER_DATA = 8 * 1024 * 1024 + 1024;
 const SUPPORTED_MEDIA_TYPES = new Set([
   "image/gif", "image/jpeg", "image/png", "image/webp",
   "video/mp4", "video/webm", "video/ogg", "video/quicktime",
@@ -34,9 +36,25 @@ function normalizeSettings(settings) {
   if (settings.textLayers.length > 40 || settings.strokes.length > 100) {
     throw new Error("The project contains too many editor layers.");
   }
+  let totalImageData = 0;
+  let imageLayerCount = 0;
   const textLayers = settings.textLayers.map((layer) => {
     if (!layer || typeof layer.id !== "string" || typeof layer.text !== "string") {
       throw new Error("The project contains an invalid text layer.");
+    }
+    let imageDataUrl;
+    if (layer.kind === "image") {
+      imageLayerCount += 1;
+      imageDataUrl = layer.imageDataUrl;
+      const match = typeof imageDataUrl === "string"
+        ? /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=\r\n]+)$/.exec(imageDataUrl)
+        : null;
+      const imageBytes = match ? Math.ceil(match[2].length * 0.75) : 0;
+      totalImageData += imageDataUrl?.length ?? 0;
+      if (!match || imageBytes > MAX_IMAGE_LAYER_BYTES ||
+        totalImageData > MAX_IMAGE_LAYER_DATA || imageLayerCount > 12) {
+        throw new Error("The project contains an invalid or oversized image sticker layer.");
+      }
     }
     const keyframes = Array.isArray(layer.keyframes)
       ? layer.keyframes.slice(0, 60).map((keyframe) => ({
@@ -53,6 +71,12 @@ function normalizeSettings(settings) {
       ...(Number.isFinite(Number(layer.y)) ? { y: boundedNumber(layer.y, 0.5, 0, 1) } : {}),
       rotation: boundedNumber(layer.rotation, 0, -180, 180),
       fontSizePercent: boundedNumber(layer.fontSizePercent, undefined, 0, 30),
+      widthPercent: boundedNumber(layer.widthPercent, 0.25, 0.05, 0.8),
+      lineSpacing: boundedNumber(layer.lineSpacing, 1.08, 0.8, 2.5),
+      captionStyle: ["black-pill", "white-pill"].includes(layer.captionStyle)
+        ? layer.captionStyle
+        : "classic",
+      ...(imageDataUrl ? { imageDataUrl } : {}),
       shadow: Boolean(layer.shadow),
       shadowColor: /^#[0-9a-f]{6}$/i.test(layer.shadowColor) ? layer.shadowColor : "#000000",
       shadowBlur: boundedNumber(layer.shadowBlur, 6, 0, 40),
@@ -105,6 +129,12 @@ function normalizeSettings(settings) {
     strokes,
     fontSizePercent: boundedNumber(settings.fontSizePercent, 8, 5, 24),
     transform,
+    effects: {
+      pixelate: Boolean(settings.effects?.pixelate),
+      contrastBoost: Boolean(settings.effects?.contrastBoost),
+      chromaticAberration: Boolean(settings.effects?.chromaticAberration),
+      noise: Boolean(settings.effects?.noise),
+    },
     timeline,
     gifColorCount: [128, 192, 256].includes(Number(settings.gifColorCount))
       ? Number(settings.gifColorCount)
@@ -129,9 +159,13 @@ export async function createMemeProject(sourceBlob, settings) {
       name: sourceBlob.name || "source",
       dataUrl: await blobToDataUrl(sourceBlob),
     },
-    settings,
+    settings: normalizeSettings(settings),
   };
-  return new Blob([JSON.stringify(payload)], { type: "application/vnd.memes.project+json" });
+  const project = new Blob([JSON.stringify(payload)], { type: "application/vnd.memes.project+json" });
+  if (project.size > MAX_PROJECT_BYTES) {
+    throw new Error("The project is too large to export. Reduce source or sticker image sizes.");
+  }
+  return project;
 }
 
 export async function readMemeProject(file) {

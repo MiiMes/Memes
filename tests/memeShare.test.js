@@ -10,6 +10,8 @@ const settings = {
     position: "custom",
     x: 0.4,
     y: 0.6,
+    lineSpacing: 1.5,
+    captionStyle: "black-pill",
     keyframes: [{ timeMs: 200, x: 0.2, y: 0.8 }],
   })),
   strokes: [{
@@ -25,6 +27,12 @@ const settings = {
   gifColorCount: 192,
   gifDithering: true,
   videoOutputFormat: "gif",
+  effects: {
+    pixelate: true,
+    contrastBoost: true,
+    chromaticAberration: false,
+    noise: true,
+  },
 };
 
 test("compressed share links round-trip all bounded editor settings", () => {
@@ -40,9 +48,12 @@ test("compressed share links round-trip all bounded editor settings", () => {
   assert.equal(opened.item.title, "Shared edit");
   assert.equal(opened.item.imageUrl, "https://media.example.test/source.gif");
   assert.equal(opened.settings.textLayers[0].text, settings.textLayers[0].text);
+  assert.equal(opened.settings.textLayers[0].lineSpacing, 1.5);
+  assert.equal(opened.settings.textLayers[0].captionStyle, "black-pill");
   assert.deepEqual(opened.settings.textLayers[0].keyframes, settings.textLayers[0].keyframes);
   assert.deepEqual(opened.settings.strokes, settings.strokes);
   assert.deepEqual(opened.settings.transform, settings.transform);
+  assert.deepEqual(opened.settings.effects, settings.effects);
   assert.ok(url.includes("share=lz1."));
 });
 
@@ -73,4 +84,22 @@ test("compressed share links preserve the MP4 export preference", () => {
 
   assert.equal(opened.error, "");
   assert.equal(opened.settings.videoOutputFormat, "mp4");
+});
+
+test("share links reject local image sticker layers and direct users to projects", () => {
+  assert.throws(() => createMemeShareUrl({
+    sourceUrl: "https://media.example.test/source.gif",
+    title: "Sticker edit",
+    provider: "test",
+    settings: {
+      ...settings,
+      textLayers: [{
+        id: "local-sticker",
+        label: "sticker.png",
+        kind: "image",
+        text: "",
+        imageDataUrl: "data:image/png;base64,AAAA",
+      }],
+    },
+  }, "https://miimes.example.test/Memes/"), /portable project/);
 });

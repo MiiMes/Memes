@@ -2,7 +2,10 @@ import { MEME_FONT_FAMILIES } from "../constants/memeFonts.js";
 import LZString from "lz-string";
 
 const MAX_SHARE_LENGTH = 12_000;
+const MAX_SHARE_PAYLOAD_LENGTH = 256_000;
 const MAX_TEXT_LAYERS = 40;
+const MAX_IMAGE_LAYER_LENGTH = 4 * 1024 * 1024 + 128;
+const MAX_IMAGE_LAYER_DATA = 8 * 1024 * 1024 + 1024;
 const MAX_STROKES = 100;
 const MAX_STROKE_POINTS = 20_000;
 const OUTPUT_PRESETS = new Set(["original", "square", "landscape", "portrait", "story"]);
@@ -32,6 +35,18 @@ function normalizeTextLayer(layer) {
   if (!layer || typeof layer.id !== "string" || typeof layer.text !== "string") {
     throw new Error("The shared meme contains an invalid text layer.");
   }
+  const kind = layer.kind === "sticker" ? "sticker" : layer.kind === "image" ? "image" : "text";
+  let imageDataUrl;
+  if (kind === "image") {
+    imageDataUrl = layer.imageDataUrl;
+    if (
+      typeof imageDataUrl !== "string" ||
+      imageDataUrl.length > MAX_IMAGE_LAYER_LENGTH ||
+      !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=\r\n]+$/.test(imageDataUrl)
+    ) {
+      throw new Error("The shared meme contains an invalid or oversized image sticker.");
+    }
+  }
   const keyframes = Array.isArray(layer.keyframes)
     ? layer.keyframes.slice(0, 60).map((keyframe) => ({
         timeMs: boundedNumber(keyframe?.timeMs, 0, 0, 3_600_000),
@@ -43,10 +58,12 @@ function normalizeTextLayer(layer) {
     id: layer.id.slice(0, 100),
     label: typeof layer.label === "string" ? layer.label.slice(0, 100) : "Text",
     text: layer.text.slice(0, 100),
-    kind: layer.kind === "sticker" ? "sticker" : "text",
+    kind,
     position: ["top", "bottom", "custom"].includes(layer.position) ? layer.position : "custom",
     x: boundedNumber(layer.x, 0.5, 0, 1),
     y: boundedNumber(layer.y, layer.position === "top" ? 0.08 : 0.92, 0, 1),
+    widthPercent: boundedNumber(layer.widthPercent, 0.25, 0.05, 0.8),
+    ...(imageDataUrl ? { imageDataUrl } : {}),
     fontFamily: MEME_FONT_FAMILIES.has(layer.fontFamily) ? layer.fontFamily : 'Impact, "Arial Black", sans-serif',
     fontWeight: boundedNumber(layer.fontWeight, 900, 100, 900),
     fontSizePercent: boundedNumber(layer.fontSizePercent, 8, 5, 24),
@@ -57,6 +74,10 @@ function normalizeTextLayer(layer) {
     shadowBlur: boundedNumber(layer.shadowBlur, 6, 0, 40),
     shadowOffsetX: boundedNumber(layer.shadowOffsetX, 2, -40, 40),
     shadowOffsetY: boundedNumber(layer.shadowOffsetY, 3, -40, 40),
+    captionStyle: ["black-pill", "white-pill"].includes(layer.captionStyle)
+      ? layer.captionStyle
+      : "classic",
+    lineSpacing: boundedNumber(layer.lineSpacing, 1.08, 0.8, 2.5),
     color: /^#[0-9a-f]{6}$/i.test(layer.color) ? layer.color : "#ffffff",
     strokeColor: /^#[0-9a-f]{6}$/i.test(layer.strokeColor) ? layer.strokeColor : "#000000",
     strokeWidth: boundedNumber(layer.strokeWidth, 10, 1, 30),
@@ -77,6 +98,12 @@ export function normalizeMemeSettings(settings) {
     settings.strokes.length > MAX_STROKES
   ) {
     throw new Error("The shared meme settings are invalid or too large.");
+  }
+  const imageLayers = settings.textLayers.filter((layer) => layer?.kind === "image");
+  if (imageLayers.length > 12 ||
+    imageLayers.reduce((total, layer) => total + (layer.imageDataUrl?.length ?? 0), 0) >
+      MAX_IMAGE_LAYER_DATA) {
+    throw new Error("The shared meme contains too much image sticker data.");
   }
   let pointCount = 0;
   const strokes = settings.strokes.map((stroke) => {
@@ -109,6 +136,12 @@ export function normalizeMemeSettings(settings) {
       contrast: boundedNumber(transform.contrast, 100, 50, 150),
       flipX: Boolean(transform.flipX),
     },
+    effects: {
+      pixelate: Boolean(settings.effects?.pixelate),
+      contrastBoost: Boolean(settings.effects?.contrastBoost),
+      chromaticAberration: Boolean(settings.effects?.chromaticAberration),
+      noise: Boolean(settings.effects?.noise),
+    },
     timeline: {
       startMs: boundedNumber(timeline.startMs, 0, 0, 3_600_000),
       endMs: boundedNumber(timeline.endMs, 0, 0, 3_600_000),
@@ -127,6 +160,9 @@ export function normalizeMemeSettings(settings) {
 }
 
 export function createMemeShareUrl({ sourceUrl, title, provider, settings }, currentUrl = globalThis.location.href) {
+  if (settings?.textLayers?.some((layer) => layer.kind === "image")) {
+    throw new Error("Image sticker layers are not included in edit links. Export a portable project to share them.");
+  }
   let source;
   try {
     source = new URL(sourceUrl);
@@ -163,6 +199,9 @@ export function readMemeShareFromHash(hash = globalThis.location?.hash ?? "") {
       : decodeBase64Url(token);
     if (typeof serialized !== "string") {
       throw new Error("This share link could not be decompressed.");
+    }
+    if (serialized.length > MAX_SHARE_PAYLOAD_LENGTH) {
+      throw new Error("This share link contains too much editor data.");
     }
     const payload = JSON.parse(serialized);
     if (payload?.version !== 1 || typeof payload.sourceUrl !== "string") {

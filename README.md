@@ -53,7 +53,13 @@ Canvas presets support square, landscape, portrait, and story
 aspect ratios. **Export platform pack** creates a ZIP containing square,
 landscape, and story renders plus an editable `.meme` project. Portable project
 files bundle the source media and editor settings. Canvas text layers support
-font choice, sizing, rotation, colors, Impact-style outlines, and drop shadows.
+font choice, per-layer sizing, drag/rotation handles, line spacing, Impact-style
+outlines, rounded semi-transparent caption pills, color pickers, and drop
+shadows. Add emoji or local PNG/JPEG/WebP sticker layers, then drag, rotate, and
+resize them on the canvas. Image stickers are limited to 3 MB each, 6 MB
+combined, and 12 layers. Individual pixelation, contrast boost, chromatic
+aberration, and noise-grain effects are available alongside a one-click **Deep
+fry all** preset.
 
 Batch variations render up to four alternate captions. Caption suggestions can
 use the browser's built-in on-device multimodal `LanguageModel` API to inspect
@@ -82,11 +88,14 @@ media URL and caption text. Links are limited to 12 KB and do not embed local
 uploads or image thumbnails; export a portable `.meme` project for those edits.
 Source hosts may block browser-side access, and their media must be reachable
 for a recipient to load the edit.
+Local image sticker layers are included in portable projects, but not edit
+links.
 
-The editor supports drag-and-drop and paste for local media. On browsers that
-provide the File System Access API, **Save to folder** opens a native save
-picker; the usual download remains available as a fallback. Generated GIFs and PNG images can be copied with the Clipboard API where
-supported.
+Dropping or pasting an image onto the preview adds it as a sticker; the upload
+control replaces the source media, and dropped video replaces it. On browsers
+that provide the File System Access API, **Save to folder** opens a native save
+picker; the usual download remains available as a fallback. Generated GIFs and
+PNG images can be copied with the Clipboard API where supported.
 Favorites search includes titles, captions, providers, and tags;
 saved drafts are searchable too. **Search by meaning** uses a quantized
 all-MiniLM model in the browser to rank local favorites and drafts. The model
@@ -98,13 +107,14 @@ are optional; model loading and inference require a compatible browser and
 available memory. MODNet is portrait matting, not a general-purpose object
 selection tool. The models are Apache-2.0 licensed.
 Background removal currently loads the transparent cutout as the editor's
-source image; it does not yet place a separate image-sticker layer over another
+source image; it does not automatically composite that cutout over another
 background.
 
 **Collaborate live** uses WebRTC data channels and manual copy/paste of the
 connection offer and answer, with no signaling server. Both participants must
-open the same source media; only editor settings (captions, drawing, timing,
-and transforms) are synchronized, not the media itself. Direct connectivity
+open the same source media; editor settings (captions, drawing, timing,
+transforms, effects, and sticker layers) are synchronized peer-to-peer, not the
+source media itself. Direct connectivity
 depends on the networks involved. A STUN server can be entered to improve
 connectivity across networks; it can see network addresses in the handshake,
 but does not receive media or editor settings. Simultaneous edits use

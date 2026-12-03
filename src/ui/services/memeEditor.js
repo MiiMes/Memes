@@ -9,6 +9,7 @@ const MAX_GIF_PIXELS = 1_500_000;
 const MAX_TOTAL_FRAME_PIXELS = 30_000_000;
 const MAX_VIDEO_CLIP_MS = 10_000;
 const VIDEO_FRAME_INTERVAL_MS = 100;
+const MAX_CACHED_OVERLAY_IMAGES = 32;
 const BAYER_4X4 = [
   [0, 8, 2, 10],
   [12, 4, 14, 6],
@@ -16,21 +17,137 @@ const BAYER_4X4 = [
   [15, 7, 13, 5],
 ];
 
-export function drawCaption(context, text, position, width, height, fontSizePercent, style = {}) {
+const overlayImageCache = new Map();
+
+function getOverlayImage(dataUrl) {
+  const cached = overlayImageCache.get(dataUrl);
+  if (cached) return cached.image;
+  const image = new globalThis.Image();
+  const record = { image, promise: null };
+  record.promise = new Promise((resolve, reject) => {
+    image.onload = () => resolve(image);
+    image.onerror = () => {
+      overlayImageCache.delete(dataUrl);
+      reject(new Error("A sticker image could not be decoded."));
+    };
+    image.src = dataUrl;
+  });
+  overlayImageCache.set(dataUrl, record);
+  if (overlayImageCache.size > MAX_CACHED_OVERLAY_IMAGES) {
+    const oldestKey = overlayImageCache.keys().next().value;
+    if (oldestKey !== dataUrl) overlayImageCache.delete(oldestKey);
+  }
+  return image.complete && image.naturalWidth ? image : null;
+}
+
+export async function preloadMemeImageLayers(textLayers = []) {
+  await Promise.all(textLayers
+    .filter((layer) => layer.kind === "image" && typeof layer.imageDataUrl === "string")
+    .map((layer) => {
+      getOverlayImage(layer.imageDataUrl);
+      return overlayImageCache.get(layer.imageDataUrl).promise;
+    }));
+}
+
+function getCaptionLayout(context, text, position, width, height, fontSizePercent, style = {}) {
   const normalizedText = style.uppercase === false ? text.trim() : text.trim().toUpperCase();
-  if (!normalizedText) return;
+  if (!normalizedText) return null;
 
   const fontSize = Math.max(12, Math.min(
     150,
     width * ((style.fontSizePercent ?? fontSizePercent) / 100),
     height * 0.22,
   ));
-  const lineHeight = fontSize * 1.08;
+  const lineHeight = fontSize * Math.max(0.75, Math.min(2.5, style.lineSpacing ?? 1.08));
   const maxWidth = width * (style.maxWidthPercent ?? 0.92);
   const x = (style.x ?? 0.5) * width;
-  const y = style.y == null
-    ? null
-    : style.y * height;
+  const y = style.y == null ? null : style.y * height;
+
+  context.save();
+  context.font = `${style.fontWeight ?? 900} ${fontSize}px ${style.fontFamily ?? 'Impact, "Arial Black", sans-serif'}`;
+  const lines = [];
+  let line = "";
+  for (const word of normalizedText.split(/\s+/)) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (line && context.measureText(candidate).width > maxWidth) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = candidate;
+    }
+  }
+  if (line) lines.push(line);
+  context.restore();
+
+  const visibleLines = lines.slice(0, 3);
+  if (lines.length > visibleLines.length) {
+    visibleLines[visibleLines.length - 1] = `${visibleLines.at(-1)}…`;
+  }
+  const textWidth = Math.max(1, ...visibleLines.map((captionLine) => {
+    context.save();
+    context.font = `${style.fontWeight ?? 900} ${fontSize}px ${style.fontFamily ?? 'Impact, "Arial Black", sans-serif'}`;
+    const measured = context.measureText(captionLine).width;
+    context.restore();
+    return measured;
+  }));
+  const pillPaddingX = style.captionStyle === "black-pill" || style.captionStyle === "white-pill"
+    ? fontSize * 0.28
+    : 0;
+  const pillPaddingY = pillPaddingX ? fontSize * 0.12 : 0;
+  const centerY = y != null
+    ? y
+    : position === "top"
+      ? fontSize * 0.72 + lineHeight * (visibleLines.length - 1) / 2
+      : height - fontSize * 0.72 - lineHeight * (visibleLines.length - 1) / 2;
+  const align = style.align ?? "center";
+  const centerX = align === "left"
+    ? x + textWidth / 2
+    : align === "right" ? x - textWidth / 2 : x;
+
+  return {
+    lines: visibleLines,
+    fontSize,
+    lineHeight,
+    maxWidth,
+    x,
+    y,
+    centerX,
+    centerY,
+    width: textWidth + pillPaddingX * 2,
+    height: visibleLines.length * lineHeight + pillPaddingY * 2,
+    pillPaddingX,
+    pillPaddingY,
+  };
+}
+
+function drawRoundedRect(context, x, y, width, height, radius) {
+  if (typeof context.roundRect === "function") {
+    context.roundRect(x, y, width, height, radius);
+    return;
+  }
+  context.moveTo(x + radius, y);
+  context.lineTo(x + width - radius, y);
+  context.quadraticCurveTo(x + width, y, x + width, y + radius);
+  context.lineTo(x + width, y + height - radius);
+  context.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+  context.lineTo(x + radius, y + height);
+  context.quadraticCurveTo(x, y + height, x, y + height - radius);
+  context.lineTo(x, y + radius);
+  context.quadraticCurveTo(x, y, x + radius, y);
+}
+
+export function drawCaption(context, text, position, width, height, fontSizePercent, style = {}) {
+  const layout = getCaptionLayout(
+    context,
+    text,
+    position,
+    width,
+    height,
+    fontSizePercent,
+    style,
+  );
+  if (!layout) return;
+  const { fontSize, lineHeight, maxWidth, x, y, lines } = layout;
   context.save();
   context.translate(x, y ?? 0);
   if (style.rotation) context.rotate((style.rotation * Math.PI) / 180);
@@ -48,33 +165,43 @@ export function drawCaption(context, text, position, width, height, fontSizePerc
     context.shadowOffsetY = Math.min(40, Math.max(-40, style.shadowOffsetY ?? 3));
   }
 
-  const lines = [];
-  let line = "";
-  for (const word of normalizedText.split(/\s+/)) {
-    const candidate = line ? `${line} ${word}` : word;
-    if (line && context.measureText(candidate).width > maxWidth) {
-      lines.push(line);
-      line = word;
-    } else {
-      line = candidate;
-    }
-  }
-  if (line) lines.push(line);
-
-  const visibleLines = lines.slice(0, 3);
-  if (lines.length > visibleLines.length) {
-    visibleLines[visibleLines.length - 1] = `${visibleLines.at(-1)}…`;
-  }
   const firstY = y != null
-    ? -lineHeight * (visibleLines.length - 1) / 2
+    ? -lineHeight * (lines.length - 1) / 2
     : position === "top"
       ? fontSize * 0.72
-      : height - fontSize * 0.72 - lineHeight * (visibleLines.length - 1);
+      : height - fontSize * 0.72 - lineHeight * (lines.length - 1);
 
-  visibleLines.forEach((captionLine, index) => {
-    const y = firstY + lineHeight * index;
-    if (style.outline !== false) context.strokeText(captionLine, 0, y, maxWidth);
-    context.fillText(captionLine, 0, y, maxWidth);
+  lines.forEach((captionLine, index) => {
+    const lineY = firstY + lineHeight * index;
+    if (style.captionStyle === "black-pill" || style.captionStyle === "white-pill") {
+      const lineWidth = context.measureText(captionLine).width;
+      const pillX = style.align === "left"
+        ? 0
+        : style.align === "right" ? -lineWidth : -lineWidth / 2;
+      const pillY = lineY - fontSize * 0.58 - layout.pillPaddingY;
+      const pillWidth = lineWidth + layout.pillPaddingX * 2;
+      const pillHeight = fontSize * 1.16 + layout.pillPaddingY * 2;
+      const radius = Math.min(pillHeight / 2, fontSize * 0.34);
+      context.fillStyle = style.captionStyle === "black-pill"
+        ? "rgba(0, 0, 0, 0.72)"
+        : "rgba(255, 255, 255, 0.82)";
+      context.beginPath();
+      drawRoundedRect(
+        context,
+        pillX - layout.pillPaddingX,
+        pillY,
+        pillWidth,
+        pillHeight,
+        radius,
+      );
+      context.fill();
+    }
+    const textY = lineY;
+    context.fillStyle = style.color ?? (
+      style.captionStyle === "white-pill" ? "#111111" : "#ffffff"
+    );
+    if (style.outline !== false) context.strokeText(captionLine, 0, textY, maxWidth);
+    context.fillText(captionLine, 0, textY, maxWidth);
   });
   context.restore();
 }
@@ -161,19 +288,36 @@ export function drawMemeOverlays(
   height,
   fontSizePercent,
   timeMs = null,
+  options = {},
 ) {
   textLayers.forEach((layer) => {
     if (timeMs !== null && (timeMs < (layer.startMs ?? 0) || timeMs > (layer.endMs ?? Infinity))) return;
     const positionedLayer = layerAtTime(layer, timeMs);
-    drawCaption(
-      context,
-      layer.text,
-      positionedLayer.position ?? "custom",
-      width,
-      height,
-      fontSizePercent,
-      positionedLayer,
-    );
+    if (layer.kind === "image") {
+      const image = getOverlayImage(layer.imageDataUrl);
+      if (!image) return;
+      const ratio = image.naturalHeight / image.naturalWidth;
+      const layerWidth = Math.min(
+        width * Math.max(0.05, Math.min(0.8, layer.widthPercent ?? 0.25)),
+        (height * 0.8) / ratio,
+      );
+      const layerHeight = layerWidth * ratio;
+      context.save();
+      context.translate((positionedLayer.x ?? 0.5) * width, (positionedLayer.y ?? 0.5) * height);
+      if (positionedLayer.rotation) context.rotate((positionedLayer.rotation * Math.PI) / 180);
+      context.drawImage(image, -layerWidth / 2, -layerHeight / 2, layerWidth, layerHeight);
+      context.restore();
+    } else {
+      drawCaption(
+        context,
+        layer.text,
+        positionedLayer.position ?? "custom",
+        width,
+        height,
+        fontSizePercent,
+        positionedLayer,
+      );
+    }
   });
 
   strokes.forEach((stroke) => {
@@ -193,12 +337,176 @@ export function drawMemeOverlays(
     context.stroke();
     context.restore();
   });
+
+  const selectedLayer = textLayers.find((layer) => layer.id === options.selectedLayerId);
+  if (selectedLayer) {
+    drawLayerSelection(context, selectedLayer, width, height, fontSizePercent);
+  }
 }
 
-function drawTransformedSource(context, source, width, height, transform = {}) {
+export function getMemeLayerBounds(context, layer, width, height, fontSizePercent) {
+  const centerX = (layer.x ?? 0.5) * width;
+  const centerY = (layer.y ?? (layer.position === "top" ? 0.08 : 0.92)) * height;
+  if (layer.kind === "image") {
+    const image = getOverlayImage(layer.imageDataUrl);
+    const ratio = image?.naturalWidth && image?.naturalHeight
+      ? image.naturalHeight / image.naturalWidth
+      : 1;
+    const layerWidth = Math.min(
+      width * Math.max(0.05, Math.min(0.8, layer.widthPercent ?? 0.25)),
+      (height * 0.8) / ratio,
+    );
+    return {
+      centerX,
+      centerY,
+      width: layerWidth,
+      height: layerWidth * ratio,
+      rotation: layer.rotation ?? 0,
+    };
+  }
+
+  const layout = getCaptionLayout(
+    context,
+    layer.text,
+    layer.position ?? "custom",
+    width,
+    height,
+    fontSizePercent,
+    layer,
+  );
+  return layout
+    ? {
+        centerX: layout.centerX,
+        centerY: layout.centerY,
+        width: layout.width,
+        height: layout.height,
+        rotation: layer.rotation ?? 0,
+      }
+    : null;
+}
+
+function layerLocalPoint(point, bounds) {
+  const radians = (bounds.rotation * Math.PI) / 180;
+  const dx = point.x - bounds.centerX;
+  const dy = point.y - bounds.centerY;
+  return {
+    x: dx * Math.cos(radians) + dy * Math.sin(radians),
+    y: -dx * Math.sin(radians) + dy * Math.cos(radians),
+  };
+}
+
+export function getMemeLayerPointerTarget(point, bounds) {
+  if (!bounds) return null;
+  const local = layerLocalPoint(point, bounds);
+  const rotationHandle = { x: 0, y: -bounds.height / 2 - 24 };
+  const resizeHandle = { x: bounds.width / 2, y: bounds.height / 2 };
+  if (Math.hypot(local.x - rotationHandle.x, local.y - rotationHandle.y) <= 16) {
+    return "rotate";
+  }
+  if (Math.hypot(local.x - resizeHandle.x, local.y - resizeHandle.y) <= 16) {
+    return "resize";
+  }
+  return Math.abs(local.x) <= bounds.width / 2 &&
+    Math.abs(local.y) <= bounds.height / 2
+    ? "move"
+    : null;
+}
+
+function drawLayerSelection(context, layer, width, height, fontSizePercent) {
+  const bounds = getMemeLayerBounds(context, layer, width, height, fontSizePercent);
+  if (!bounds) return;
+  context.save();
+  context.translate(bounds.centerX, bounds.centerY);
+  context.rotate((bounds.rotation * Math.PI) / 180);
+  context.strokeStyle = "#ff765f";
+  context.lineWidth = Math.max(1, width * 0.003);
+  context.setLineDash([Math.max(3, width * 0.008), Math.max(2, width * 0.005)]);
+  context.strokeRect(-bounds.width / 2, -bounds.height / 2, bounds.width, bounds.height);
+  context.setLineDash([]);
+  const handleRadius = Math.max(5, width * 0.012);
+  const rotationY = -bounds.height / 2 - 24;
+  context.beginPath();
+  context.moveTo(0, -bounds.height / 2);
+  context.lineTo(0, rotationY);
+  context.stroke();
+  for (const handle of [
+    { x: 0, y: rotationY },
+    { x: bounds.width / 2, y: bounds.height / 2 },
+  ]) {
+    context.beginPath();
+    context.arc(handle.x, handle.y, handleRadius, 0, Math.PI * 2);
+    context.fillStyle = "#ffffff";
+    context.fill();
+    context.strokeStyle = "#ff765f";
+    context.stroke();
+  }
+  context.restore();
+}
+
+export function applyPixelEffectsToData(data, width, height, effects = {}) {
+  const source = new Uint8ClampedArray(data);
+  const result = new Uint8ClampedArray(data);
+  if (effects.chromaticAberration) {
+    const shift = Math.max(1, Math.min(12, Math.round(width * 0.008)));
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const pixel = (y * width + x) * 4;
+        const redPixel = (y * width + Math.max(0, x - shift)) * 4;
+        const bluePixel = (y * width + Math.min(width - 1, x + shift)) * 4;
+        result[pixel] = source[redPixel];
+        result[pixel + 2] = source[bluePixel + 2];
+      }
+    }
+  }
+  if (effects.noise) {
+    let seed = 0x12345678;
+    const noiseSource = effects.chromaticAberration ? result : source;
+    for (let pixel = 0; pixel < width * height; pixel += 1) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const grain = ((seed >>> 24) / 255 - 0.5) * 42;
+      const offset = pixel * 4;
+      result[offset] = noiseSource[offset] + grain;
+      result[offset + 1] = noiseSource[offset + 1] + grain;
+      result[offset + 2] = noiseSource[offset + 2] + grain;
+    }
+  }
+  return result;
+}
+
+function applyPixelEffects(context, effects = {}) {
+  const canvas = context.canvas;
+  const width = canvas.width;
+  const height = canvas.height;
+  if (effects.pixelate) {
+    const divisor = 14;
+    const smallCanvas = globalThis.document.createElement("canvas");
+    smallCanvas.width = Math.max(1, Math.round(width / divisor));
+    smallCanvas.height = Math.max(1, Math.round(height / divisor));
+    const smallContext = smallCanvas.getContext("2d");
+    if (!smallContext) throw new Error("The pixelation effect could not create a working canvas.");
+    smallContext.drawImage(canvas, 0, 0, width, height, 0, 0, smallCanvas.width, smallCanvas.height);
+    context.save();
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, width, height);
+    context.imageSmoothingEnabled = false;
+    context.drawImage(smallCanvas, 0, 0, smallCanvas.width, smallCanvas.height, 0, 0, width, height);
+    context.restore();
+    smallCanvas.width = 0;
+    smallCanvas.height = 0;
+  }
+  if (effects.chromaticAberration || effects.noise) {
+    const frame = context.getImageData(0, 0, width, height);
+    frame.data.set(applyPixelEffectsToData(frame.data, width, height, effects));
+    context.putImageData(frame, 0, 0);
+  }
+}
+
+export function drawTransformedSource(context, source, width, height, transform = {}, effects = {}) {
   const zoom = Math.max(1, Math.min(2, Number(transform.zoom) || 1));
   const brightness = Math.max(50, Math.min(150, Number(transform.brightness) || 100));
-  const contrast = Math.max(50, Math.min(150, Number(transform.contrast) || 100));
+  const contrast = Math.max(50, Math.min(300,
+    (Number(transform.contrast) || 100) * (effects.contrastBoost ? 2 : 1),
+  ));
   const sourceWidth = source.videoWidth || source.naturalWidth || source.width;
   const sourceHeight = source.videoHeight || source.naturalHeight || source.height;
   const scale = Math.max(width / sourceWidth, height / sourceHeight) * zoom;
@@ -214,6 +522,7 @@ function drawTransformedSource(context, source, width, height, transform = {}) {
     sourceHeight * scale,
   );
   context.restore();
+  applyPixelEffects(context, effects);
 }
 
 function ditherPixels(frameData, width, height) {
@@ -386,6 +695,7 @@ function waitForVideoFrame(video) {
 }
 
 async function encodeVideo(sourceBlob, captions) {
+  await preloadMemeImageLayers(captions.textLayers ?? []);
   if (sourceBlob.size > MAX_GIF_BYTES) {
     throw new Error("This video is too large to edit in the browser.");
   }
@@ -444,7 +754,7 @@ async function encodeVideo(sourceBlob, captions) {
         }
         await waitForVideoFrame(video);
         await seekVideo(video, trimStartMs / 1000);
-        drawTransformedSource(context, video, outputWidth, outputHeight, captions.transform);
+        drawTransformedSource(context, video, outputWidth, outputHeight, captions.transform, captions.effects);
         drawMemeOverlays(
           context,
           captions.textLayers ?? [
@@ -485,7 +795,7 @@ async function encodeVideo(sourceBlob, captions) {
         await new Promise((resolve, reject) => {
           const drawFrame = () => {
             const timeMs = Math.max(0, video.currentTime * 1000 - trimStartMs);
-            drawTransformedSource(context, video, outputWidth, outputHeight, captions.transform);
+            drawTransformedSource(context, video, outputWidth, outputHeight, captions.transform, captions.effects);
             drawMemeOverlays(
               context,
               captions.textLayers ?? [
@@ -572,6 +882,7 @@ async function encodeVideo(sourceBlob, captions) {
         outputWidth,
         outputHeight,
         captions.transform,
+        captions.effects,
       );
       drawMemeOverlays(
         context,
@@ -632,6 +943,7 @@ async function encodeVideo(sourceBlob, captions) {
 }
 
 async function encodeGif(sourceBlob, captions) {
+  await preloadMemeImageLayers(captions.textLayers ?? []);
   if (sourceBlob.size > MAX_GIF_BYTES) {
     throw new Error("This GIF is too large to edit in the browser.");
   }
@@ -732,6 +1044,7 @@ async function encodeGif(sourceBlob, captions) {
       outputWidth,
       outputHeight,
       captions.transform,
+      captions.effects,
     );
     drawMemeOverlays(
       output.context,
@@ -793,6 +1106,7 @@ async function encodeGif(sourceBlob, captions) {
 }
 
 async function encodeImage(sourceBlob, captions) {
+  await preloadMemeImageLayers(captions.textLayers ?? []);
   if (sourceBlob.size > MAX_GIF_BYTES) {
     throw new Error("This image is too large to edit in the browser.");
   }
@@ -823,7 +1137,7 @@ async function encodeImage(sourceBlob, captions) {
     }
 
     const { canvas, context } = createCanvas(width, height);
-    drawTransformedSource(context, image, width, height, captions.transform);
+    drawTransformedSource(context, image, width, height, captions.transform, captions.effects);
     drawMemeOverlays(
       context,
       captions.textLayers ?? [

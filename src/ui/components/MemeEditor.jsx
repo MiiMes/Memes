@@ -7,8 +7,12 @@ import { MemeCollaboration } from "./MemeCollaboration.jsx";
 import {
   createCaptionedMedia,
   drawMemeOverlays,
+  drawTransformedSource,
+  getMemeLayerBounds,
+  getMemeLayerPointerTarget,
   getVideoOutputDimensions,
   inspectMedia,
+  preloadMemeImageLayers,
   supportsMP4Export,
   supportsWebMExport,
 } from "../services/memeEditor.js";
@@ -23,6 +27,33 @@ const EXPORT_PRESETS = {
   portrait: { width: 480, height: 600, label: "Portrait · 4:5" },
   story: { width: 540, height: 960, label: "Story · 9:16" },
 };
+const DEFAULT_IMAGE_EFFECTS = {
+  pixelate: false,
+  contrastBoost: false,
+  chromaticAberration: false,
+  noise: false,
+};
+const MAX_STICKER_IMAGE_BYTES = 3 * 1024 * 1024;
+const MAX_STICKER_IMAGE_TOTAL_BYTES = 6 * 1024 * 1024;
+const MAX_STICKER_IMAGE_LAYERS = 12;
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error ?? new Error("The sticker image could not be read."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function decodeImage(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const image = new globalThis.Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("The sticker image could not be decoded."));
+    image.src = dataUrl;
+  });
+}
 
 function createGeneratedFavoriteId() {
   const uniqueId = globalThis.crypto?.randomUUID?.() ??
@@ -108,6 +139,7 @@ export function MemeEditor({
     contrast: 100,
     flipX: false,
   });
+  const [imageEffects, setImageEffects] = useState(DEFAULT_IMAGE_EFFECTS);
   const [isExporting, setIsExporting] = useState(false);
   const [isExportingPack, setIsExportingPack] = useState(false);
   const [isCopying, setIsCopying] = useState(false);
@@ -144,6 +176,8 @@ export function MemeEditor({
   const [isDetectingFaces, setIsDetectingFaces] = useState(false);
   const [isRemovingBackground, setIsRemovingBackground] = useState(false);
   const [backgroundFeedback, setBackgroundFeedback] = useState("");
+  const [overlayFeedback, setOverlayFeedback] = useState("");
+  const [overlayImageVersion, setOverlayImageVersion] = useState(0);
   const previewRef = useRef(null);
   const previewImageRef = useRef(null);
   const captionCanvasRef = useRef(null);
@@ -171,6 +205,7 @@ export function MemeEditor({
       strokes,
       fontSizePercent,
       transform,
+      effects: imageEffects,
       timeline,
       outputPreset,
       gifColorCount,
@@ -209,6 +244,7 @@ export function MemeEditor({
     setStrokes(initialSettings.strokes);
     setFontSizePercent(initialSettings.fontSizePercent);
     setTransform(initialSettings.transform);
+    setImageEffects({ ...DEFAULT_IMAGE_EFFECTS, ...initialSettings.effects });
     setTimeline(initialSettings.timeline);
     setOutputPreset(initialSettings.outputPreset);
     setGifColorCount(initialSettings.gifColorCount);
@@ -282,6 +318,7 @@ export function MemeEditor({
     };
   }, [
     fontSizePercent,
+    imageEffects,
     gifColorCount,
     gifDithering,
     mediaInfo,
@@ -309,6 +346,25 @@ export function MemeEditor({
     return () => URL.revokeObjectURL(uploadedUrl);
   }, [uploadedUrl]);
 
+  const overlayImagesKey = textLayers
+    .filter((layer) => layer.kind === "image")
+    .map((layer) => `${layer.id}:${layer.imageDataUrl?.length ?? 0}:${layer.imageDataUrl?.slice(0, 24) ?? ""}`)
+    .join("|");
+
+  useEffect(() => {
+    let active = true;
+    preloadMemeImageLayers(textLayers).then(() => {
+      if (active) setOverlayImageVersion((current) => current + 1);
+    }).catch((cause) => {
+      if (active) {
+        setOverlayFeedback(`A sticker preview could not be loaded. ${cause instanceof Error ? cause.message : String(cause)}`);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [overlayImagesKey]);
+
   useEffect(() => {
     if (!initialFile) return;
     setExportError("");
@@ -333,6 +389,7 @@ export function MemeEditor({
   useEffect(() => {
     if (outputUrl) return undefined;
 
+    let animationFrameId = 0;
     function renderCaptionPreview() {
       const preview = previewRef.current;
       const media = previewImageRef.current;
@@ -350,7 +407,19 @@ export function MemeEditor({
 
       const context = canvas.getContext("2d");
       if (!context) return;
-      context.scale(canvas.width / width, canvas.height / height);
+      context.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+      context.clearRect(0, 0, width, height);
+      try {
+        drawTransformedSource(context, media, width, height, transform, imageEffects);
+      } catch (cause) {
+        setMediaInfoError(`The preview could not apply a pixel effect. ${cause instanceof Error ? cause.message : String(cause)}`);
+        drawTransformedSource(context, media, width, height, transform, {
+          ...imageEffects,
+          pixelate: false,
+          chromaticAberration: false,
+          noise: false,
+        });
+      }
       drawMemeOverlays(
         context,
         textLayers,
@@ -361,13 +430,22 @@ export function MemeEditor({
         mediaInfo?.isVideo
           ? Math.max(0, media.currentTime * 1000 - timeline.startMs)
           : previewTimeMs,
+        { selectedLayerId: selectedTextId },
       );
+      if (mediaInfo?.isVideo && !media.paused && !animationFrameId) {
+        animationFrameId = globalThis.requestAnimationFrame(() => {
+          animationFrameId = 0;
+          renderCaptionPreview();
+        });
+      }
     }
 
     const media = previewImageRef.current;
     media?.addEventListener("load", renderCaptionPreview);
     media?.addEventListener("loadeddata", renderCaptionPreview);
     media?.addEventListener("timeupdate", renderCaptionPreview);
+    media?.addEventListener("play", renderCaptionPreview);
+    media?.addEventListener("pause", renderCaptionPreview);
     renderCaptionPreview();
 
     const observer = typeof globalThis.ResizeObserver === "function"
@@ -381,10 +459,26 @@ export function MemeEditor({
       media?.removeEventListener("load", renderCaptionPreview);
       media?.removeEventListener("loadeddata", renderCaptionPreview);
       media?.removeEventListener("timeupdate", renderCaptionPreview);
+      media?.removeEventListener("play", renderCaptionPreview);
+      media?.removeEventListener("pause", renderCaptionPreview);
+      if (animationFrameId) globalThis.cancelAnimationFrame(animationFrameId);
       observer?.disconnect();
       if (!observer) globalThis.removeEventListener("resize", renderCaptionPreview);
     };
-  }, [fontSizePercent, mediaInfo?.isVideo, outputUrl, previewTimeMs, sourceUrl, strokes, textLayers, timeline.startMs]);
+  }, [
+    fontSizePercent,
+    imageEffects,
+    mediaInfo?.isVideo,
+    outputUrl,
+    overlayImageVersion,
+    previewTimeMs,
+    selectedTextId,
+    sourceUrl,
+    strokes,
+    textLayers,
+    timeline.startMs,
+    transform,
+  ]);
 
   function invalidateOutput() {
     setOutputUrl("");
@@ -404,6 +498,7 @@ export function MemeEditor({
     setStrokes(settings.strokes);
     setFontSizePercent(settings.fontSizePercent);
     setTransform(settings.transform);
+    setImageEffects({ ...DEFAULT_IMAGE_EFFECTS, ...settings.effects });
     setTimeline(settings.timeline);
     setOutputPreset(settings.outputPreset);
     setGifColorCount(settings.gifColorCount);
@@ -448,6 +543,36 @@ export function MemeEditor({
   function updateTransform(key, value) {
     setTransform((current) => ({ ...current, [key]: value }));
     invalidateOutput();
+  }
+
+  function updateImageEffect(effect, enabled) {
+    setImageEffects((current) => ({ ...current, [effect]: enabled }));
+    setMediaInfoError("");
+    invalidateOutput();
+  }
+
+  function toggleDeepFry() {
+    const allEnabled = Object.values(imageEffects).every(Boolean);
+    setImageEffects(allEnabled
+      ? { ...DEFAULT_IMAGE_EFFECTS }
+      : Object.fromEntries(Object.keys(DEFAULT_IMAGE_EFFECTS).map((effect) => [effect, true])));
+    setMediaInfoError("");
+    invalidateOutput();
+  }
+
+  function updateCaptionStyle(id, captionStyle) {
+    const modernStyle = captionStyle === "black-pill" || captionStyle === "white-pill";
+    updateTextLayer(id, {
+      captionStyle,
+      fontFamily: modernStyle ? "Arial, sans-serif" : MEME_FONTS[0].value,
+      fontWeight: 900,
+      uppercase: !modernStyle,
+      outline: !modernStyle,
+      shadow: modernStyle,
+      ...(captionStyle === "white-pill"
+        ? { color: "#111111" }
+        : { color: "#ffffff" }),
+    });
   }
 
   function addPositionKeyframe() {
@@ -512,6 +637,63 @@ export function MemeEditor({
     invalidateOutput();
   }
 
+  async function addImageLayer(file) {
+    if (!file) return;
+    setOverlayFeedback("");
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setOverlayFeedback("Choose a PNG, JPEG, or WebP image for a sticker layer.");
+      return;
+    }
+    if (file.size > MAX_STICKER_IMAGE_BYTES) {
+      setOverlayFeedback("Sticker images must be 3 MB or smaller.");
+      return;
+    }
+    const imageLayers = textLayers.filter((layer) => layer.kind === "image");
+    const currentBytes = imageLayers.reduce(
+      (total, layer) => total + Math.ceil((layer.imageDataUrl?.length ?? 0) * 0.75),
+      0,
+    );
+    if (imageLayers.length >= MAX_STICKER_IMAGE_LAYERS) {
+      setOverlayFeedback(`You can add up to ${MAX_STICKER_IMAGE_LAYERS} image stickers.`);
+      return;
+    }
+    if (currentBytes + file.size > MAX_STICKER_IMAGE_TOTAL_BYTES) {
+      setOverlayFeedback("Image sticker layers are limited to 6 MB combined.");
+      return;
+    }
+    try {
+      const imageDataUrl = await readFileAsDataUrl(file);
+      if (typeof imageDataUrl !== "string") {
+        throw new Error("The sticker image could not be encoded.");
+      }
+      const image = await decodeImage(imageDataUrl);
+      if (!image.naturalWidth || !image.naturalHeight ||
+        image.naturalWidth * image.naturalHeight > 16_000_000) {
+        throw new Error("The sticker image dimensions are too large to edit safely.");
+      }
+      const id = createGeneratedFavoriteId();
+      const layer = {
+        id,
+        label: file.name || `Image sticker ${imageLayers.length + 1}`,
+        kind: "image",
+        text: "",
+        imageDataUrl,
+        position: "custom",
+        x: 0.5,
+        y: 0.5,
+        widthPercent: 0.25,
+        rotation: 0,
+      };
+      setTextLayers((current) => [...current, layer]);
+      setSelectedTextId(id);
+      setOverlayFeedback(`Added ${layer.label}. Drag it on the canvas to position it.`);
+      setIsDrawing(false);
+      invalidateOutput();
+    } catch (cause) {
+      setOverlayFeedback(`Sticker image could not be added. ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  }
+
   function imagePoint(event) {
     const image = previewImageRef.current;
     const preview = previewRef.current;
@@ -544,27 +726,60 @@ export function MemeEditor({
       return;
     }
 
-    const nearestLayer = textLayers
-      .filter((layer) => layer.text.trim())
-      .map((layer) => {
-        const { width, height } = getMediaDimensions(previewImageRef.current);
-        return {
-          layer,
-          distance: Math.hypot(
-            (point.x - (layer.x ?? 0.5)) * (width || 1),
-            (point.y - (layer.y ?? (layer.position === "top" ? 0.08 : 0.92))) *
-              (height || 1),
-          ),
-        };
-      })
-      .filter(({ distance }) => distance < Math.max(
-        45,
-        (getMediaDimensions(previewImageRef.current).width || 1) * 0.12,
-      ))
-      .sort((left, right) => left.distance - right.distance)[0]?.layer;
-    if (!nearestLayer) return;
-    setSelectedTextId(nearestLayer.id);
-    pointerActionRef.current = { kind: "move", id: nearestLayer.id };
+    const { width, height } = getMediaDimensions(previewImageRef.current);
+    const context = captionCanvasRef.current?.getContext("2d");
+    if (!width || !height || !context) return;
+    const pixelPoint = { x: point.x * width, y: point.y * height };
+    const selectedBounds = selectedText
+      ? getMemeLayerBounds(context, selectedText, width, height, fontSizePercent)
+      : null;
+    let activeLayer = selectedText;
+    let target = getMemeLayerPointerTarget(pixelPoint, selectedBounds);
+    if (!target) {
+      for (const layer of [...textLayers].reverse()) {
+        if (layer.kind !== "image" && !layer.text.trim()) continue;
+        const bounds = getMemeLayerBounds(context, layer, width, height, fontSizePercent);
+        target = getMemeLayerPointerTarget(pixelPoint, bounds);
+        if (target) {
+          activeLayer = layer;
+          break;
+        }
+      }
+    }
+    if (!target || !activeLayer) return;
+    setSelectedTextId(activeLayer.id);
+    const bounds = getMemeLayerBounds(context, activeLayer, width, height, fontSizePercent);
+    const layerCenter = {
+      x: bounds.centerX / width,
+      y: bounds.centerY / height,
+    };
+    if (target === "rotate") {
+      pointerActionRef.current = {
+        kind: "rotate",
+        id: activeLayer.id,
+        center: layerCenter,
+        startAngle: Math.atan2(point.y - layerCenter.y, point.x - layerCenter.x),
+        rotation: activeLayer.rotation ?? 0,
+      };
+    } else if (target === "resize") {
+      pointerActionRef.current = {
+        kind: "resize",
+        id: activeLayer.id,
+        center: layerCenter,
+        startDistance: Math.hypot(point.x - layerCenter.x, point.y - layerCenter.y),
+        size: activeLayer.kind === "image"
+          ? activeLayer.widthPercent ?? 0.25
+          : activeLayer.fontSizePercent ?? fontSizePercent,
+        image: activeLayer.kind === "image",
+      };
+    } else {
+      pointerActionRef.current = {
+        kind: "move",
+        id: activeLayer.id,
+        offsetX: point.x - layerCenter.x,
+        offsetY: point.y - layerCenter.y,
+      };
+    }
   }
 
   function movePreviewPointer(event) {
@@ -579,11 +794,30 @@ export function MemeEditor({
       ));
       return;
     }
-    setTextLayers((current) => current.map((layer) =>
-      layer.id === action.id
-        ? { ...layer, position: "custom", x: point.x, y: point.y }
-        : layer,
-    ));
+    setTextLayers((current) => current.map((layer) => {
+      if (layer.id !== action.id) return layer;
+      if (action.kind === "rotate") {
+        const angle = Math.atan2(point.y - action.center.y, point.x - action.center.x);
+        let delta = angle - action.startAngle;
+        if (delta > Math.PI) delta -= Math.PI * 2;
+        if (delta < -Math.PI) delta += Math.PI * 2;
+        const rotation = action.rotation + (delta * 180) / Math.PI;
+        return { ...layer, rotation: ((rotation + 180) % 360 + 360) % 360 - 180 };
+      }
+      if (action.kind === "resize") {
+        const distance = Math.hypot(point.x - action.center.x, point.y - action.center.y);
+        const size = action.size * Math.max(0.25, distance / Math.max(0.01, action.startDistance));
+        return action.image
+          ? { ...layer, widthPercent: Math.max(0.05, Math.min(0.8, size)) }
+          : { ...layer, fontSizePercent: Math.max(5, Math.min(24, size)) };
+      }
+      return {
+        ...layer,
+        position: "custom",
+        x: Math.max(0, Math.min(1, point.x - action.offsetX)),
+        y: Math.max(0, Math.min(1, point.y - action.offsetY)),
+      };
+    }));
     invalidateOutput();
   }
 
@@ -663,6 +897,7 @@ export function MemeEditor({
         strokes,
         fontSizePercent,
         transform,
+        effects: imageEffects,
         timeline,
         outputPreset,
         gifColorCount,
@@ -695,6 +930,7 @@ export function MemeEditor({
       setStrokes(settings.strokes);
       setFontSizePercent(Number(settings.fontSizePercent) || 8);
       setTransform(settings.transform ?? { zoom: 1, brightness: 100, contrast: 100, flipX: false });
+      setImageEffects({ ...DEFAULT_IMAGE_EFFECTS, ...settings.effects });
       setTimeline(settings.timeline ?? { startMs: 0, endMs: 0, speed: 1, reverse: false });
       setOutputPreset(EXPORT_PRESETS[settings.outputPreset] ? settings.outputPreset : "original");
       setGifColorCount([128, 192, 256].includes(Number(settings.gifColorCount))
@@ -771,7 +1007,7 @@ export function MemeEditor({
       setVariantError("Enter at least two captions, one per line.");
       return;
     }
-    if (!selectedText) {
+    if (!selectedText || selectedText.kind === "image") {
       setVariantError("Choose a text layer to vary.");
       return;
     }
@@ -789,6 +1025,7 @@ export function MemeEditor({
           strokes,
           fontSizePercent,
           transform,
+          effects: imageEffects,
           trimStartMs: timeline.startMs,
           trimEndMs: timeline.endMs,
           speed: timeline.speed,
@@ -938,6 +1175,7 @@ export function MemeEditor({
     setStrokes(draft.strokes);
     setFontSizePercent(draft.fontSizePercent);
     setTransform(draft.transform);
+    setImageEffects({ ...DEFAULT_IMAGE_EFFECTS, ...draft.effects });
     setTimeline(draft.timeline ?? { startMs: 0, endMs: 0, speed: 1, reverse: false });
     setOutputPreset(draft.outputPreset ?? "original");
     setGifColorCount(draft.gifColorCount);
@@ -980,6 +1218,7 @@ export function MemeEditor({
         strokes,
         fontSizePercent,
         transform,
+        effects: imageEffects,
         trimStartMs: timeline.startMs,
         trimEndMs: timeline.endMs,
         speed: timeline.speed,
@@ -1021,6 +1260,7 @@ export function MemeEditor({
         strokes,
         fontSizePercent,
         transform,
+        effects: imageEffects,
         trimStartMs: timeline.startMs,
         trimEndMs: timeline.endMs,
         speed: timeline.speed,
@@ -1190,6 +1430,7 @@ export function MemeEditor({
           strokes,
           fontSizePercent,
           transform,
+          effects: imageEffects,
           timeline,
           outputPreset,
           gifColorCount,
@@ -1323,25 +1564,31 @@ export function MemeEditor({
           onDragOver={(event) => event.preventDefault()}
           onDrop={(event) => {
             event.preventDefault();
-            useUploadedFile(event.dataTransfer.files[0]);
+            const file = event.dataTransfer.files[0];
+            if (file?.type.startsWith("image/")) void addImageLayer(file);
+            else useUploadedFile(file);
           }}
           onPointerDown={startPreviewPointer}
           onPointerMove={movePreviewPointer}
           onPointerUp={endPreviewPointer}
           onPointerCancel={endPreviewPointer}
           onPaste={(event) => {
-            const file = Array.from(event.clipboardData.files).find((entry) =>
-              entry.type.startsWith("image/") || entry.type.startsWith("video/"),
-            ) ?? Array.from(event.clipboardData.items)
-              .find((entry) => entry.type.startsWith("image/") || entry.type.startsWith("video/"))
-              ?.getAsFile();
-            if (file) {
+            const files = Array.from(event.clipboardData.files);
+            const items = Array.from(event.clipboardData.items);
+            const imageFile = files.find((entry) => entry.type.startsWith("image/")) ??
+              items.find((entry) => entry.type.startsWith("image/"))?.getAsFile();
+            const videoFile = files.find((entry) => entry.type.startsWith("video/")) ??
+              items.find((entry) => entry.type.startsWith("video/"))?.getAsFile();
+            if (imageFile) {
               event.preventDefault();
-              useUploadedFile(file);
+              void addImageLayer(imageFile);
+            } else if (videoFile) {
+              event.preventDefault();
+              useUploadedFile(videoFile);
             }
           }}
           tabIndex={0}
-          aria-label="Meme preview. Drag text to reposition it, or drop and paste media here."
+          aria-label="Meme preview. Drag layers to reposition, use their handles to rotate or resize, or drop an image to add a sticker."
         >
           {outputBlob?.type.startsWith("video/") && outputUrl ? (
             <video
@@ -1378,8 +1625,7 @@ export function MemeEditor({
               onPause={() => setIsPreviewPlaying(false)}
               onClick={toggleVideoPreview}
               style={{
-                filter: `brightness(${transform.brightness}%) contrast(${transform.contrast}%)`,
-                transform: `scale(${transform.zoom})${transform.flipX ? " scaleX(-1)" : ""}`,
+                opacity: 0,
                 ...(outputDimensions
                   ? { width: "100%", height: "100%", maxHeight: "none", objectFit: "cover" }
                   : {}),
@@ -1391,8 +1637,7 @@ export function MemeEditor({
               src={outputUrl || sourceUrl}
               alt={item?.title || "Meme preview"}
               style={{
-                filter: `brightness(${transform.brightness}%) contrast(${transform.contrast}%)`,
-                transform: `scale(${transform.zoom})${transform.flipX ? " scaleX(-1)" : ""}`,
+                ...(outputUrl ? {} : { opacity: 0 }),
                 ...(outputDimensions
                   ? { width: "100%", height: "100%", maxHeight: "none", objectFit: "cover" }
                   : {}),
@@ -1501,6 +1746,7 @@ export function MemeEditor({
             strokes,
             fontSizePercent,
             transform,
+            effects: imageEffects,
             timeline,
             outputPreset,
             gifColorCount,
@@ -1640,17 +1886,19 @@ export function MemeEditor({
         </div>
         {selectedText && (
           <>
-            <label className="meme-editor-field">
-              <span>{selectedText.label}</span>
-              <textarea
-                value={selectedText.text}
-                onChange={(event) => updateTextLayer(selectedText.id, { text: event.target.value })}
-                maxLength={100}
-                placeholder="Type your caption"
-                disabled={isExporting}
-              />
-            </label>
-            <label className="meme-editor-field">
+            {selectedText.kind !== "image" && (
+              <label className="meme-editor-field">
+                <span>{selectedText.label}</span>
+                <textarea
+                  value={selectedText.text}
+                  onChange={(event) => updateTextLayer(selectedText.id, { text: event.target.value })}
+                  maxLength={100}
+                  placeholder="Type your caption"
+                  disabled={isExporting}
+                />
+              </label>
+            )}
+            {selectedText.kind !== "image" && <label className="meme-editor-field">
               <span>Font</span>
               <select
                 value={selectedText.fontFamily ?? MEME_FONTS[0].value}
@@ -1670,8 +1918,8 @@ export function MemeEditor({
                   ))}
                 </optgroup>
               </select>
-            </label>
-            <button
+            </label>}
+            {selectedText.kind !== "image" && <button
               className="meme-editor-secondary"
               type="button"
               onClick={toggleSelectedFontFavorite}
@@ -1680,10 +1928,28 @@ export function MemeEditor({
               {favoriteFonts.includes(selectedText.fontFamily ?? MEME_FONTS[0].value)
                 ? "★ Remove favorite font"
                 : "☆ Save favorite font"}
-            </button>
-            {favoriteFontsError && <p className="meme-editor-error" role="status">{favoriteFontsError}</p>}
-            {fontFeedback && <p className="meme-editor-copy-feedback" role="status">{fontFeedback}</p>}
-            <div className="meme-editor-style-row">
+            </button>}
+            {selectedText.kind !== "image" && favoriteFontsError && (
+              <p className="meme-editor-error" role="status">{favoriteFontsError}</p>
+            )}
+            {selectedText.kind !== "image" && fontFeedback && (
+              <p className="meme-editor-copy-feedback" role="status">{fontFeedback}</p>
+            )}
+            {selectedText.kind === "text" && (
+              <label className="meme-editor-field">
+                <span>Caption style</span>
+                <select
+                  value={selectedText.captionStyle ?? "classic"}
+                  onChange={(event) => updateCaptionStyle(selectedText.id, event.target.value)}
+                  disabled={isExporting}
+                >
+                  <option value="classic">Classic outline</option>
+                  <option value="black-pill">White text · black pill</option>
+                  <option value="white-pill">Dark text · white pill</option>
+                </select>
+              </label>
+            )}
+            {selectedText.kind !== "image" && <div className="meme-editor-style-row">
               <label className="meme-editor-field">
                 <span>Text color</span>
                 <input
@@ -1702,8 +1968,8 @@ export function MemeEditor({
                   disabled={isExporting}
                 />
               </label>
-            </div>
-            <label className="meme-editor-field">
+            </div>}
+            {selectedText.kind !== "image" && <label className="meme-editor-field">
               <span>Alignment</span>
               <select
                 value={selectedText.align ?? "center"}
@@ -1720,7 +1986,23 @@ export function MemeEditor({
                 <option value="center">Center</option>
                 <option value="right">Right</option>
               </select>
-            </label>
+            </label>}
+            {selectedText.kind === "text" && (
+              <label className="meme-editor-field meme-font-size">
+                <span>Line spacing <strong>{(selectedText.lineSpacing ?? 1.08).toFixed(2)}×</strong></span>
+                <input
+                  type="range"
+                  min="0.8"
+                  max="2"
+                  step="0.05"
+                  value={selectedText.lineSpacing ?? 1.08}
+                  onChange={(event) => updateTextLayer(selectedText.id, {
+                    lineSpacing: Number(event.target.value),
+                  })}
+                  disabled={isExporting}
+                />
+              </label>
+            )}
             <label className="meme-editor-field meme-font-size">
               <span>Rotation <strong>{selectedText.rotation ?? 0}°</strong></span>
               <input
@@ -1789,15 +2071,24 @@ export function MemeEditor({
           </>
         )}
         <label className="meme-editor-field meme-font-size">
-          <span>Text size <strong>{selectedText?.fontSizePercent ?? fontSizePercent}%</strong></span>
+          <span>
+            {selectedText?.kind === "image" ? "Sticker size" : "Text size"}
+            {" "}<strong>{selectedText?.kind === "image"
+              ? `${Math.round((selectedText.widthPercent ?? 0.25) * 100)}%`
+              : `${selectedText?.fontSizePercent ?? fontSizePercent}%`}</strong>
+          </span>
           <input
             type="range"
             min="5"
-            max="24"
-            value={selectedText?.fontSizePercent ?? fontSizePercent}
+            max={selectedText?.kind === "image" ? "80" : "24"}
+            value={selectedText?.kind === "image"
+              ? Math.round((selectedText.widthPercent ?? 0.25) * 100)
+              : selectedText?.fontSizePercent ?? fontSizePercent}
             onChange={(event) => {
               const nextSize = Number(event.target.value);
-              if (selectedText?.kind === "sticker") {
+              if (selectedText?.kind === "image") {
+                updateTextLayer(selectedText.id, { widthPercent: nextSize / 100 });
+              } else if (selectedText) {
                 updateTextLayer(selectedText.id, { fontSizePercent: nextSize });
               } else {
                 setFontSizePercent(nextSize);
@@ -1807,7 +2098,7 @@ export function MemeEditor({
             disabled={isExporting}
           />
         </label>
-        {selectedText && selectedText.kind !== "sticker" && (
+        {selectedText && selectedText.kind === "text" && (
         <>
           <label className="meme-editor-draw-toggle">
             <input
@@ -1961,7 +2252,22 @@ export function MemeEditor({
               {sticker}
             </button>
           ))}
+          <label className="meme-editor-upload meme-editor-sticker-upload">
+            <span>Add transparent PNG or other image sticker (3 MB max)</span>
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={(event) => {
+                void addImageLayer(event.target.files[0]);
+                event.target.value = "";
+              }}
+            />
+          </label>
         </div>
+        <p className="meme-editor-preview-note">
+          Drop or paste an image onto the canvas to add it as a sticker. Drag a selected layer to move it; use the top handle to rotate and the corner handle to resize.
+        </p>
+        {overlayFeedback && <p className="meme-editor-copy-feedback" role="status">{overlayFeedback}</p>}
         <div className="meme-editor-image-tools">
           <strong>Image</strong>
           <button
@@ -2016,6 +2322,32 @@ export function MemeEditor({
               onChange={(event) => updateTransform("contrast", Number(event.target.value))}
             />
           </label>
+          <div className="meme-editor-effect-tools">
+            <strong>Deep fry & glitch</strong>
+            <button
+              className="meme-editor-secondary"
+              type="button"
+              onClick={toggleDeepFry}
+              aria-pressed={Object.values(imageEffects).every(Boolean)}
+            >
+              {Object.values(imageEffects).every(Boolean) ? "Undo deep fry" : "Deep fry all"}
+            </button>
+            {[
+              ["pixelate", "Pixelation"],
+              ["contrastBoost", "Contrast boost"],
+              ["chromaticAberration", "Chromatic aberration"],
+              ["noise", "Noise grain"],
+            ].map(([effect, label]) => (
+              <label className="meme-editor-draw-toggle" key={effect}>
+                <input
+                  type="checkbox"
+                  checked={imageEffects[effect]}
+                  onChange={(event) => updateImageEffect(effect, event.target.checked)}
+                />
+                {label}
+              </label>
+            ))}
+          </div>
         </div>
         <div className="meme-editor-gif-quality">
           <strong>GIF quality</strong>

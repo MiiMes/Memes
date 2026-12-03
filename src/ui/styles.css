@@ -249,8 +249,12 @@ h1, h2, h3, p { margin-top: 0; }
 .meme-editor-sticker-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; color: #555357; font-size: 11px; }
 .meme-editor-sticker-tools strong { margin-right: 4px; }
 .meme-editor-sticker-tools button { width: 35px; height: 35px; padding: 0; border: 1px solid #e4e3e1; border-radius: 6px; background: #fff; font-size: 19px; }
+.meme-editor-sticker-upload { flex-basis: 100%; }
 .meme-editor-image-tools, .meme-editor-gif-quality { display: grid; gap: 12px; }
 .meme-editor-image-tools > strong, .meme-editor-gif-quality > strong { color: #555357; font-size: 11px; }
+.meme-editor-effect-tools { display: grid; gap: 9px; padding: 12px; border: 1px solid #e8e7e5; border-radius: 7px; }
+.meme-editor-effect-tools > strong { color: #555357; font-size: 11px; }
+.meme-editor-effect-tools .meme-editor-secondary { min-height: 34px; }
 .meme-editor-gif-quality small { color: #858387; font-size: 10px; line-height: 1.5; }
 .meme-editor-timeline, .meme-editor-export-preset { display: grid; gap: 12px; padding: 12px; border: 1px solid #e8e7e5; border-radius: 7px; }
 .meme-editor-timeline > strong, .meme-editor-export-preset > strong, .meme-editor-layer-timing > strong { color: #555357; font-size: 11px; }
