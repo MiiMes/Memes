@@ -16,7 +16,7 @@ function blobToDataUrl(blob) {
 }
 
 function dataUrlToBlob(dataUrl) {
-  const match = /^data:(image\/(?:gif|jpeg|png|webp)|video\/(?:mp4|webm|ogg|quicktime));base64,([A-Za-z0-9+/=\r\n]+)$/.exec(dataUrl);
+  const match = /^data:(image\/(?:gif|jpeg|png|webp)|video\/(?:mp4|webm|ogg|quicktime)|audio\/(?:mpeg|ogg|wav|webm|mp4|aac|x-wav));base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(dataUrl);
   if (!match || !SUPPORTED_MEDIA_TYPES.has(match[1])) {
     throw new Error("The project does not contain supported media.");
   }
@@ -73,6 +73,8 @@ function normalizeSettings(settings) {
       fontSizePercent: boundedNumber(layer.fontSizePercent, undefined, 0, 30),
       widthPercent: boundedNumber(layer.widthPercent, 0.25, 0.05, 0.8),
       lineSpacing: boundedNumber(layer.lineSpacing, 1.08, 0.8, 2.5),
+      animation: ["bounce", "shake", "typewriter"].includes(layer.animation) ? layer.animation : "none",
+      animationDurationMs: boundedNumber(layer.animationDurationMs, 900, 200, 5000),
       captionStyle: ["black-pill", "white-pill"].includes(layer.captionStyle)
         ? layer.captionStyle
         : "classic",
@@ -161,8 +163,26 @@ function normalizeSettings(settings) {
       contrastBoost: Boolean(settings.effects?.contrastBoost),
       chromaticAberration: Boolean(settings.effects?.chromaticAberration),
       noise: Boolean(settings.effects?.noise),
+      chromaKey: Boolean(settings.effects?.chromaKey),
+      chromaKeyColor: /^#[0-9a-f]{6}$/i.test(settings.effects?.chromaKeyColor)
+        ? settings.effects.chromaKeyColor
+        : "#00ff00",
+      chromaKeyTolerance: boundedNumber(settings.effects?.chromaKeyTolerance, 90, 0, 255),
     },
     timeline,
+    gifOptions: {
+      frameOrder: Array.isArray(settings.gifOptions?.frameOrder)
+        ? settings.gifOptions.frameOrder.slice(0, 240)
+          .filter((index) => Number.isInteger(index) && index >= 0 && index < 120)
+        : [],
+      loopCount: boundedNumber(settings.gifOptions?.loopCount, 0, 0, 100),
+      pingPong: Boolean(settings.gifOptions?.pingPong),
+      glitchTransitions: Boolean(settings.gifOptions?.glitchTransitions),
+      glitchEvery: boundedNumber(settings.gifOptions?.glitchEvery, 8, 2, 30),
+    },
+    stitchOrientation: settings.stitchOrientation === "horizontal" ? "horizontal" : "vertical",
+    soundEffectLoop: settings.soundEffectLoop !== false,
+    includeSourceAudio: Boolean(settings.includeSourceAudio),
     gifColorCount: [128, 192, 256].includes(Number(settings.gifColorCount))
       ? Number(settings.gifColorCount)
       : 256,
@@ -182,6 +202,7 @@ export async function createMemeProject(sourceBlob, settings) {
     throw new Error("Choose supported image, GIF, or video media before exporting a project.");
   }
   if (sourceBlob.size > MAX_PROJECT_BYTES) throw new Error("The project image is too large to export.");
+  const { stitchSourceBlob, soundEffectBlob, ...editorSettings } = settings;
   const payload = {
     format: "memes-project",
     version: 1,
@@ -190,7 +211,19 @@ export async function createMemeProject(sourceBlob, settings) {
       name: sourceBlob.name || "source",
       dataUrl: await blobToDataUrl(sourceBlob),
     },
-    settings: normalizeSettings(settings),
+    settings: normalizeSettings(editorSettings),
+    ...(stitchSourceBlob instanceof Blob || soundEffectBlob instanceof Blob
+      ? {
+          assets: {
+            ...(stitchSourceBlob instanceof Blob
+              ? { stitchDataUrl: await blobToDataUrl(stitchSourceBlob) }
+              : {}),
+            ...(soundEffectBlob instanceof Blob
+              ? { soundEffectDataUrl: await blobToDataUrl(soundEffectBlob) }
+              : {}),
+          },
+        }
+      : {}),
   };
   const project = new Blob([JSON.stringify(payload)], { type: "application/vnd.memes.project+json" });
   if (project.size > MAX_PROJECT_BYTES) {
@@ -228,5 +261,11 @@ export async function readMemeProject(file) {
     sourceBlob,
     sourceName: typeof project.source.name === "string" ? project.source.name : "source",
     settings: normalizeSettings(project.settings),
+    stitchSourceBlob: project.assets?.stitchDataUrl
+      ? dataUrlToBlob(project.assets.stitchDataUrl)
+      : null,
+    soundEffectBlob: project.assets?.soundEffectDataUrl
+      ? dataUrlToBlob(project.assets.soundEffectDataUrl)
+      : null,
   };
 }

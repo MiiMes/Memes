@@ -10,8 +10,11 @@ import { MEME_FONTS } from "../constants/memeFonts.js";
 import { MemeCollaboration } from "./MemeCollaboration.jsx";
 import {
   createCaptionedMedia,
+  createVideoComicStrip,
+  drawEditedSource,
   drawMemeOverlays,
   drawTransformedSource,
+  getGifFramePreviews,
   getMemeLayerBounds,
   getMemeLayerPointerTarget,
   getVideoOutputDimensions,
@@ -39,6 +42,16 @@ const DEFAULT_IMAGE_EFFECTS = {
   contrastBoost: false,
   chromaticAberration: false,
   noise: false,
+  chromaKey: false,
+  chromaKeyColor: "#00ff00",
+  chromaKeyTolerance: 90,
+};
+const DEFAULT_GIF_OPTIONS = {
+  frameOrder: [],
+  loopCount: 0,
+  pingPong: false,
+  glitchTransitions: false,
+  glitchEvery: 8,
 };
 const MAX_STICKER_IMAGE_BYTES = 3 * 1024 * 1024;
 const MAX_STICKER_IMAGE_TOTAL_BYTES = 6 * 1024 * 1024;
@@ -133,6 +146,21 @@ export function MemeEditor({
     speed: 1,
     reverse: false,
   });
+  const [gifOptions, setGifOptions] = useState(
+    initialSettings?.gifOptions ?? initialDraft?.gifOptions ?? DEFAULT_GIF_OPTIONS,
+  );
+  const [gifFramePreviews, setGifFramePreviews] = useState([]);
+  const [selectedGifFramePosition, setSelectedGifFramePosition] = useState(0);
+  const [stitchBlob, setStitchBlob] = useState(null);
+  const [stitchPreviewUrl, setStitchPreviewUrl] = useState("");
+  const [stitchOrientation, setStitchOrientation] = useState("vertical");
+  const [soundEffectBlob, setSoundEffectBlob] = useState(null);
+  const [soundEffectLoop, setSoundEffectLoop] = useState(true);
+  const [includeSourceAudio, setIncludeSourceAudio] = useState(
+    Boolean(initialSettings?.includeSourceAudio ?? initialDraft?.includeSourceAudio),
+  );
+  const [mediaToolFeedback, setMediaToolFeedback] = useState("");
+  const [isPickingChromaColor, setIsPickingChromaColor] = useState(false);
   const [mediaInfo, setMediaInfo] = useState(null);
   const [previewTimeMs, setPreviewTimeMs] = useState(0);
   const [mediaInfoError, setMediaInfoError] = useState("");
@@ -204,6 +232,7 @@ export function MemeEditor({
   const [overlayImageVersion, setOverlayImageVersion] = useState(0);
   const previewRef = useRef(null);
   const previewImageRef = useRef(null);
+  const stitchPreviewMediaRef = useRef(null);
   const captionCanvasRef = useRef(null);
   const pointerActionRef = useRef(null);
   const copyShortcutRef = useRef(null);
@@ -217,9 +246,27 @@ export function MemeEditor({
   const displayOutputDimensions = outputDimensions ?? (mediaInfo?.isVideo
     ? getVideoOutputDimensions(mediaInfo.width, mediaInfo.height)
     : null);
+  const activeGifFrameOrder = gifOptions.frameOrder.length
+    ? gifOptions.frameOrder
+    : gifFramePreviews.map((_frame, index) => index);
+  const gifSequenceDurationMs = activeGifFrameOrder.reduce(
+    (total, index) => total + (gifFramePreviews[index]?.delayMs ?? 100),
+    0,
+  );
   const selectedDurationMs = mediaInfo?.isGif || mediaInfo?.isVideo
-    ? Math.max(20, timeline.endMs - timeline.startMs)
+    ? Math.max(20, Math.min(timeline.endMs || (mediaInfo.isGif ? gifSequenceDurationMs : mediaInfo.durationMs), mediaInfo.isGif ? gifSequenceDurationMs : mediaInfo.durationMs) - timeline.startMs)
     : 0;
+  const gifPreviewSourceTime = timeline.startMs + previewTimeMs;
+  let gifPreviewElapsedMs = 0;
+  const selectedGifFrame = mediaInfo?.isGif
+    ? activeGifFrameOrder.find((index) => {
+        const duration = gifFramePreviews[index]?.delayMs ?? 100;
+        const isCurrent = gifPreviewSourceTime < gifPreviewElapsedMs + duration;
+        gifPreviewElapsedMs += duration;
+        return isCurrent;
+      }) ?? activeGifFrameOrder.at(-1)
+    : null;
+  const selectedGifPreview = gifFramePreviews[selectedGifFrame];
   const resolvedImageOutputFormat = imageOutputFormat === "auto"
     ? mediaInfo?.isGif ? "image/gif" : "image/png"
     : imageOutputFormat === "image/gif" && !mediaInfo?.isGif
@@ -247,10 +294,16 @@ export function MemeEditor({
       imageOutputFormat: resolvedImageOutputFormat,
       imageOutputQuality,
       timeline,
+      gifOptions: { ...gifOptions, frameOrder: activeGifFrameOrder },
       outputPreset,
       gifColorCount,
       gifDithering,
       videoOutputFormat,
+      stitchBlob,
+      soundEffectBlob,
+      stitchOrientation,
+      soundEffectLoop,
+      includeSourceAudio,
       updatedAt: Date.now(),
     };
   }
@@ -264,6 +317,12 @@ export function MemeEditor({
       transform,
       effects: imageEffects,
       timeline,
+      gifOptions,
+      stitchBlob,
+      soundEffectBlob,
+      stitchOrientation,
+      soundEffectLoop,
+      includeSourceAudio,
       outputPreset,
       gifColorCount,
       gifDithering,
@@ -295,6 +354,12 @@ export function MemeEditor({
     setTransform(snapshot.transform);
     setImageEffects(snapshot.effects);
     setTimeline(snapshot.timeline);
+    setGifOptions(snapshot.gifOptions);
+    setStitchBlob(snapshot.stitchBlob);
+    setSoundEffectBlob(snapshot.soundEffectBlob);
+    setStitchOrientation(snapshot.stitchOrientation);
+    setSoundEffectLoop(snapshot.soundEffectLoop);
+    setIncludeSourceAudio(snapshot.includeSourceAudio);
     setOutputPreset(snapshot.outputPreset);
     setGifColorCount(snapshot.gifColorCount);
     setGifDithering(snapshot.gifDithering);
@@ -336,6 +401,12 @@ export function MemeEditor({
         current.transform === snapshot.transform &&
         current.effects === snapshot.effects &&
         current.timeline === snapshot.timeline &&
+        current.gifOptions === snapshot.gifOptions &&
+        current.stitchBlob === snapshot.stitchBlob &&
+        current.soundEffectBlob === snapshot.soundEffectBlob &&
+        current.stitchOrientation === snapshot.stitchOrientation &&
+        current.soundEffectLoop === snapshot.soundEffectLoop &&
+        current.includeSourceAudio === snapshot.includeSourceAudio &&
         current.outputPreset === snapshot.outputPreset &&
         current.gifColorCount === snapshot.gifColorCount &&
         current.gifDithering === snapshot.gifDithering &&
@@ -360,6 +431,12 @@ export function MemeEditor({
     transform,
     imageEffects,
     timeline,
+    gifOptions,
+    stitchBlob,
+    soundEffectBlob,
+    stitchOrientation,
+    soundEffectLoop,
+    includeSourceAudio,
     outputPreset,
     gifColorCount,
     gifDithering,
@@ -413,6 +490,8 @@ export function MemeEditor({
     setTransform(initialSettings.transform);
     setImageEffects({ ...DEFAULT_IMAGE_EFFECTS, ...initialSettings.effects });
     setTimeline(initialSettings.timeline);
+    setGifOptions({ ...DEFAULT_GIF_OPTIONS, ...initialSettings.gifOptions });
+    setIncludeSourceAudio(Boolean(initialSettings.includeSourceAudio));
     setOutputPreset(initialSettings.outputPreset);
     setGifColorCount(initialSettings.gifColorCount);
     setGifDithering(initialSettings.gifDithering);
@@ -427,7 +506,8 @@ export function MemeEditor({
     let active = true;
     setMediaInfo(null);
     setMediaInfoError("");
-    inspectMedia(uploadedBlob || sourceUrl).then((info) => {
+    setGifFramePreviews([]);
+    inspectMedia(uploadedBlob || sourceUrl).then(async (info) => {
       if (!active) return;
       setMediaInfo(info);
       setTimeline((current) => {
@@ -443,6 +523,19 @@ export function MemeEditor({
           endMs,
         };
       });
+      if (info.isGif) {
+        const previews = info.framePreviews ?? await getGifFramePreviews(uploadedBlob || sourceUrl);
+        if (!active) return;
+        setGifFramePreviews(previews);
+        setGifOptions((current) => ({
+          ...current,
+          frameOrder: current.frameOrder.length
+            ? current.frameOrder.filter((index) => index < previews.length)
+            : previews.map((_frame, index) => index),
+        }));
+      } else {
+        setGifOptions((current) => ({ ...current, frameOrder: [] }));
+      }
     }).catch((cause) => {
       if (active) {
         setMediaInfoError(cause instanceof Error ? cause.message : String(cause));
@@ -452,6 +545,16 @@ export function MemeEditor({
       active = false;
     };
   }, [sourceUrl, uploadedBlob]);
+
+  useEffect(() => {
+    if (!stitchBlob) {
+      setStitchPreviewUrl("");
+      return undefined;
+    }
+    const url = URL.createObjectURL(stitchBlob);
+    setStitchPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [stitchBlob]);
 
   useEffect(() => {
     if (!mediaInfo || (!uploadedBlob && !sourceUrl)) return undefined;
@@ -499,6 +602,12 @@ export function MemeEditor({
     textLayers,
     timeline,
     transform,
+    gifOptions,
+    stitchBlob,
+    soundEffectBlob,
+    stitchOrientation,
+    soundEffectLoop,
+    includeSourceAudio,
     uploadedBlob,
     videoOutputFormat,
   ]);
@@ -506,6 +615,14 @@ export function MemeEditor({
   useEffect(() => {
     setPreviewTimeMs((current) => Math.min(current, selectedDurationMs));
   }, [selectedDurationMs]);
+
+  useEffect(() => {
+    if (!mediaInfo?.isGif || outputUrl || !isPreviewPlaying || !selectedDurationMs) return undefined;
+    const timer = globalThis.setInterval(() => {
+      setPreviewTimeMs((current) => (current + 40 * timeline.speed) % selectedDurationMs);
+    }, 40);
+    return () => globalThis.clearInterval(timer);
+  }, [isPreviewPlaying, mediaInfo?.isGif, outputUrl, selectedDurationMs, timeline.speed]);
 
   useEffect(() => {
     function handleEditorShortcut(event) {
@@ -602,14 +719,23 @@ export function MemeEditor({
       context.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
       context.clearRect(0, 0, width, height);
       try {
-        drawTransformedSource(context, media, width, height, transform, imageEffects);
+        drawEditedSource(context, media, stitchPreviewMediaRef.current, width, height, {
+          transform,
+          effects: imageEffects,
+          stitchOrientation,
+        });
       } catch (cause) {
         setMediaInfoError(`The preview could not apply a pixel effect. ${cause instanceof Error ? cause.message : String(cause)}`);
-        drawTransformedSource(context, media, width, height, transform, {
-          ...imageEffects,
-          pixelate: false,
-          chromaticAberration: false,
-          noise: false,
+        drawEditedSource(context, media, stitchPreviewMediaRef.current, width, height, {
+          transform,
+          stitchOrientation,
+          effects: {
+            ...imageEffects,
+            pixelate: false,
+            chromaticAberration: false,
+            noise: false,
+            chromaKey: false,
+          },
         });
       }
       drawMemeOverlays(
@@ -633,11 +759,14 @@ export function MemeEditor({
     }
 
     const media = previewImageRef.current;
+    const secondary = stitchPreviewMediaRef.current;
     media?.addEventListener("load", renderCaptionPreview);
     media?.addEventListener("loadeddata", renderCaptionPreview);
     media?.addEventListener("timeupdate", renderCaptionPreview);
     media?.addEventListener("play", renderCaptionPreview);
     media?.addEventListener("pause", renderCaptionPreview);
+    secondary?.addEventListener("load", renderCaptionPreview);
+    secondary?.addEventListener("loadeddata", renderCaptionPreview);
     renderCaptionPreview();
 
     const observer = typeof globalThis.ResizeObserver === "function"
@@ -653,6 +782,8 @@ export function MemeEditor({
       media?.removeEventListener("timeupdate", renderCaptionPreview);
       media?.removeEventListener("play", renderCaptionPreview);
       media?.removeEventListener("pause", renderCaptionPreview);
+      secondary?.removeEventListener("load", renderCaptionPreview);
+      secondary?.removeEventListener("loadeddata", renderCaptionPreview);
       if (animationFrameId) globalThis.cancelAnimationFrame(animationFrameId);
       observer?.disconnect();
       if (!observer) globalThis.removeEventListener("resize", renderCaptionPreview);
@@ -660,6 +791,11 @@ export function MemeEditor({
   }, [
     fontSizePercent,
     imageEffects,
+    stitchBlob,
+    stitchOrientation,
+    stitchPreviewUrl,
+    gifOptions,
+    gifFramePreviews,
     mediaInfo?.isVideo,
     outputUrl,
     overlayImageVersion,
@@ -670,7 +806,9 @@ export function MemeEditor({
     strokes,
     textLayers,
     timeline.startMs,
+    timeline.endMs,
     transform,
+    selectedGifPreview?.dataUrl,
   ]);
 
   function invalidateOutput() {
@@ -693,6 +831,7 @@ export function MemeEditor({
     setTransform(settings.transform);
     setImageEffects({ ...DEFAULT_IMAGE_EFFECTS, ...settings.effects });
     setTimeline(settings.timeline);
+    setGifOptions({ ...DEFAULT_GIF_OPTIONS, ...settings.gifOptions });
     setOutputPreset(settings.outputPreset);
     setGifColorCount(settings.gifColorCount);
     setGifDithering(settings.gifDithering);
@@ -746,11 +885,99 @@ export function MemeEditor({
     invalidateOutput();
   }
 
+  function updateGifFrameOrder(nextOrder) {
+    const safeOrder = nextOrder.length ? nextOrder : activeGifFrameOrder;
+    const previousDuration = activeGifFrameOrder.reduce(
+      (total, index) => total + (gifFramePreviews[index]?.delayMs ?? 100),
+      0,
+    );
+    setGifOptions((current) => ({ ...current, frameOrder: safeOrder }));
+    const nextDuration = safeOrder.reduce(
+      (total, index) => total + (gifFramePreviews[index]?.delayMs ?? 100),
+      0,
+    );
+    setTimeline((current) => ({
+      ...current,
+      startMs: Math.min(current.startMs, Math.max(0, nextDuration - 20)),
+      endMs: current.endMs === previousDuration
+        ? nextDuration
+        : Math.min(current.endMs || nextDuration, nextDuration),
+    }));
+    setPreviewTimeMs(0);
+    invalidateOutput();
+  }
+
+  function moveGifFrame(position, offset) {
+    const next = [...activeGifFrameOrder];
+    const destination = position + offset;
+    if (destination < 0 || destination >= next.length) return;
+    [next[position], next[destination]] = [next[destination], next[position]];
+    setSelectedGifFramePosition(destination);
+    updateGifFrameOrder(next);
+  }
+
+  function duplicateGifFrame(position) {
+    const next = [...activeGifFrameOrder];
+    next.splice(position + 1, 0, next[position]);
+    setSelectedGifFramePosition(position + 1);
+    updateGifFrameOrder(next);
+  }
+
+  function deleteGifFrame(position) {
+    if (activeGifFrameOrder.length <= 1) {
+      setMediaToolFeedback("A GIF must keep at least one frame.");
+      return;
+    }
+    const next = activeGifFrameOrder.filter((_index, itemPosition) => itemPosition !== position);
+    setSelectedGifFramePosition(Math.min(position, next.length - 1));
+    updateGifFrameOrder(next);
+    setMediaToolFeedback("");
+  }
+
+  function chooseAuxiliaryFile(file, kind) {
+    if (!file) return;
+    const maxBytes = kind === "sound" ? 5 * 1024 * 1024 : 20 * 1024 * 1024;
+    const supported = kind === "sound"
+      ? file.type.startsWith("audio/")
+      : file.type.startsWith("image/") || file.type.startsWith("video/");
+    if (!supported || file.size > maxBytes) {
+      setMediaToolFeedback(kind === "sound"
+        ? "Choose an audio file up to 5 MB."
+        : "Choose an image or video file up to 20 MB for comparison.");
+      return;
+    }
+    if (kind === "stitch") setStitchBlob(file);
+    else setSoundEffectBlob(file);
+    setMediaToolFeedback("");
+    invalidateOutput();
+  }
+
+  async function exportComicStrip() {
+    setMediaToolFeedback("Building a local comic strip…");
+    try {
+      const blob = await createVideoComicStrip(uploadedBlob || sourceUrl, {
+        startMs: timeline.startMs,
+        endMs: timeline.endMs,
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "meme-comic-strip.png";
+      link.click();
+      globalThis.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setMediaToolFeedback("Comic strip PNG downloaded.");
+    } catch (cause) {
+      setMediaToolFeedback(`Comic strip could not be created. ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  }
+
   function toggleDeepFry() {
-    const allEnabled = Object.values(imageEffects).every(Boolean);
-    setImageEffects(allEnabled
-      ? { ...DEFAULT_IMAGE_EFFECTS }
-      : Object.fromEntries(Object.keys(DEFAULT_IMAGE_EFFECTS).map((effect) => [effect, true])));
+    const effects = ["pixelate", "contrastBoost", "chromaticAberration", "noise"];
+    const allEnabled = effects.every((effect) => imageEffects[effect]);
+    setImageEffects((current) => ({
+      ...current,
+      ...Object.fromEntries(effects.map((effect) => [effect, !allEnabled])),
+    }));
     setMediaInfoError("");
     invalidateOutput();
   }
@@ -803,8 +1030,16 @@ export function MemeEditor({
       video.play().catch((cause) => {
         setMediaInfoError(`Video preview could not play. ${cause instanceof Error ? cause.message : String(cause)}`);
       });
+      if (stitchPreviewMediaRef.current instanceof globalThis.HTMLVideoElement) {
+        stitchPreviewMediaRef.current.play().catch((cause) => {
+          setMediaToolFeedback(`Comparison video preview could not play. ${cause instanceof Error ? cause.message : String(cause)}`);
+        });
+      }
     } else {
       video.pause();
+      if (stitchPreviewMediaRef.current instanceof globalThis.HTMLVideoElement) {
+        stitchPreviewMediaRef.current.pause();
+      }
     }
   }
 
@@ -981,9 +1216,42 @@ export function MemeEditor({
 
   function startPreviewPointer(event) {
     if (outputUrl) return;
-    if (event.target === previewImageRef.current && mediaInfo?.isVideo) return;
     const point = imagePoint(event);
     if (!point) return;
+    if (isPickingChromaColor) {
+      try {
+        const media = previewImageRef.current;
+        const { width, height } = getMediaDimensions(media);
+        const sampler = document.createElement("canvas");
+        sampler.width = 1;
+        sampler.height = 1;
+        const context = sampler.getContext("2d", { willReadFrequently: true });
+        if (!context || !media || !width || !height) {
+          throw new Error("The current preview frame is not ready to sample.");
+        }
+        context.drawImage(
+          media,
+          Math.min(width - 1, Math.floor(point.x * width)),
+          Math.min(height - 1, Math.floor(point.y * height)),
+          1,
+          1,
+          0,
+          0,
+          1,
+          1,
+        );
+        const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+        const color = `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+        setImageEffects((current) => ({ ...current, chromaKeyColor: color }));
+        setMediaToolFeedback(`Sampled ${color} from the preview.`);
+      } catch (cause) {
+        setMediaToolFeedback(`The preview color could not be sampled. ${cause instanceof Error ? cause.message : String(cause)}`);
+      }
+      setIsPickingChromaColor(false);
+      invalidateOutput();
+      return;
+    }
+    if (event.target === previewImageRef.current && mediaInfo?.isVideo) return;
     setSnapGuides({ vertical: null, horizontal: null });
     event.currentTarget.setPointerCapture(event.pointerId);
     if (isDrawing) {
@@ -1132,6 +1400,12 @@ export function MemeEditor({
     setUploadedBlob(file);
     setUploadedUrl(URL.createObjectURL(file));
     setTimeline({ startMs: 0, endMs: 0, speed: 1, reverse: false });
+    setGifOptions(DEFAULT_GIF_OPTIONS);
+    setGifFramePreviews([]);
+    setSelectedGifFramePosition(0);
+    setStitchBlob(null);
+    setSoundEffectBlob(null);
+    setIncludeSourceAudio(false);
     setVideoOutputFormat("gif");
     setImageOutputFormat("auto");
     setVariantItems([]);
@@ -1177,6 +1451,21 @@ export function MemeEditor({
     return response.blob();
   }
 
+  function getAnimationExportOptions() {
+    return {
+      frameOrder: activeGifFrameOrder,
+      loopCount: gifOptions.loopCount,
+      pingPong: gifOptions.pingPong,
+      glitchTransitions: gifOptions.glitchTransitions,
+      glitchEvery: gifOptions.glitchEvery,
+      stitchSourceBlob: stitchBlob,
+      stitchOrientation,
+      soundEffectBlob,
+      soundEffectLoop,
+      includeSourceAudio,
+    };
+  }
+
   async function exportProject() {
     try {
       const sourceBlob = await getSourceBlob();
@@ -1187,6 +1476,12 @@ export function MemeEditor({
         transform,
         effects: imageEffects,
         timeline,
+        gifOptions: { ...gifOptions, frameOrder: activeGifFrameOrder },
+        stitchSourceBlob: stitchBlob,
+        soundEffectBlob,
+        stitchOrientation,
+        soundEffectLoop,
+        includeSourceAudio,
         outputPreset,
         gifColorCount,
         gifDithering,
@@ -1222,6 +1517,7 @@ export function MemeEditor({
       setTransform(settings.transform ?? { zoom: 1, brightness: 100, contrast: 100, flipX: false });
       setImageEffects({ ...DEFAULT_IMAGE_EFFECTS, ...settings.effects });
       setTimeline(settings.timeline ?? { startMs: 0, endMs: 0, speed: 1, reverse: false });
+      setGifOptions({ ...DEFAULT_GIF_OPTIONS, ...settings.gifOptions });
       setOutputPreset(EXPORT_PRESETS[settings.outputPreset] ? settings.outputPreset : "original");
       setGifColorCount([128, 192, 256].includes(Number(settings.gifColorCount))
         ? Number(settings.gifColorCount)
@@ -1232,6 +1528,11 @@ export function MemeEditor({
       setVideoOutputFormat(["webm", "mp4"].includes(settings.videoOutputFormat)
         ? settings.videoOutputFormat
         : "gif");
+      setStitchBlob(project.stitchSourceBlob);
+      setSoundEffectBlob(project.soundEffectBlob);
+      setStitchOrientation(settings.stitchOrientation ?? "vertical");
+      setSoundEffectLoop(settings.soundEffectLoop !== false);
+      setIncludeSourceAudio(Boolean(settings.includeSourceAudio));
       invalidateOutput();
       setShareLink("");
       setShareLinkFeedback("");
@@ -1329,6 +1630,7 @@ export function MemeEditor({
           dither: gifDithering,
           outputFormat: selectedOutputFormat,
           imageOutputQuality,
+          ...getAnimationExportOptions(),
         });
         generated.push({ caption, blob, url: URL.createObjectURL(blob) });
       }
@@ -1472,6 +1774,12 @@ export function MemeEditor({
     setTransform(draft.transform);
     setImageEffects({ ...DEFAULT_IMAGE_EFFECTS, ...draft.effects });
     setTimeline(draft.timeline ?? { startMs: 0, endMs: 0, speed: 1, reverse: false });
+    setGifOptions({ ...DEFAULT_GIF_OPTIONS, ...draft.gifOptions });
+    setStitchBlob(draft.stitchBlob ?? null);
+    setSoundEffectBlob(draft.soundEffectBlob ?? null);
+    setStitchOrientation(draft.stitchOrientation ?? "vertical");
+    setSoundEffectLoop(draft.soundEffectLoop ?? true);
+    setIncludeSourceAudio(Boolean(draft.includeSourceAudio));
     setOutputPreset(draft.outputPreset ?? "original");
     setGifColorCount(draft.gifColorCount);
     setGifDithering(draft.gifDithering);
@@ -1527,6 +1835,7 @@ export function MemeEditor({
         dither: gifDithering,
         outputFormat: selectedOutputFormat,
         imageOutputQuality,
+        ...getAnimationExportOptions(),
       });
       setOutputUrl(URL.createObjectURL(blob));
       setOutputBlob(blob);
@@ -1567,6 +1876,8 @@ export function MemeEditor({
         dither: gifDithering,
         outputFormat: selectedOutputFormat,
         imageOutputQuality,
+        gifOptions: { ...gifOptions, frameOrder: activeGifFrameOrder },
+        ...getAnimationExportOptions(),
       };
       const presets = [
         ["square", 512, 512],
@@ -1786,6 +2097,9 @@ export function MemeEditor({
   async function copyEditLink() {
     setShareLinkFeedback("");
     try {
+      if (stitchBlob || soundEffectBlob) {
+        throw new Error("Comparison and sound uploads are local-only. Export a portable project to include them.");
+      }
       const url = createMemeShareUrl({
         sourceUrl,
         title: item?.title || uploadedBlob?.name || "Shared meme",
@@ -1797,12 +2111,14 @@ export function MemeEditor({
           transform,
           effects: imageEffects,
           timeline,
+          gifOptions,
           outputPreset,
           gifColorCount,
           gifDithering,
           imageOutputFormat: resolvedImageOutputFormat,
           imageOutputQuality,
           videoOutputFormat,
+          includeSourceAudio,
         },
       });
       setShareLink(url);
@@ -1979,6 +2295,11 @@ export function MemeEditor({
               playsInline
               onTimeUpdate={(event) => {
                 const currentTimeMs = event.currentTarget.currentTime * 1000;
+                const secondary = stitchPreviewMediaRef.current;
+                if (secondary instanceof globalThis.HTMLVideoElement &&
+                  Math.abs(secondary.currentTime - event.currentTarget.currentTime) > 0.25) {
+                  secondary.currentTime = event.currentTarget.currentTime;
+                }
                 if (
                   currentTimeMs < timeline.startMs ||
                   (currentTimeMs >= timeline.endMs && timeline.endMs > timeline.startMs)
@@ -1988,9 +2309,24 @@ export function MemeEditor({
                 }
                 setPreviewTimeMs(Math.max(0, currentTimeMs - timeline.startMs));
               }}
-              onPlay={() => setIsPreviewPlaying(true)}
-              onPause={() => setIsPreviewPlaying(false)}
+              onPlay={() => {
+                setIsPreviewPlaying(true);
+                const secondary = stitchPreviewMediaRef.current;
+                if (secondary instanceof globalThis.HTMLVideoElement) {
+                  secondary.play().catch((cause) => {
+                    setMediaToolFeedback(`Comparison video preview could not play. ${cause instanceof Error ? cause.message : String(cause)}`);
+                  });
+                }
+              }}
+              onPause={() => {
+                setIsPreviewPlaying(false);
+                const secondary = stitchPreviewMediaRef.current;
+                if (secondary instanceof globalThis.HTMLVideoElement) secondary.pause();
+              }}
               onClick={toggleVideoPreview}
+              onLoadedMetadata={(event) => {
+                event.currentTarget.playbackRate = timeline.speed;
+              }}
               style={{
                 opacity: 0,
                 ...(outputDimensions
@@ -2001,16 +2337,46 @@ export function MemeEditor({
           ) : (
             <img
               ref={previewImageRef}
-              src={outputUrl || sourceUrl}
+              src={outputUrl || (selectedGifPreview?.dataUrl ?? sourceUrl)}
               alt={item?.title || "Meme preview"}
               style={{
                 ...(outputUrl ? {} : { opacity: 0 }),
+                ...(mediaInfo?.isGif && !outputUrl
+                  ? { width: `${mediaInfo.width}px`, height: `${mediaInfo.height}px`, objectFit: "contain" }
+                  : {}),
                 ...(outputDimensions
                   ? { width: "100%", height: "100%", maxHeight: "none", objectFit: "cover" }
                   : {}),
               }}
             />
           )}
+          {stitchPreviewUrl && (stitchBlob?.type.startsWith("video/")
+            ? (
+              <video
+                ref={stitchPreviewMediaRef}
+                className="meme-editor-source-secondary"
+                src={stitchPreviewUrl}
+                muted
+                loop
+                playsInline
+                aria-hidden="true"
+                onLoadedMetadata={(event) => {
+                  event.currentTarget.playbackRate = timeline.speed;
+                  if (previewImageRef.current instanceof globalThis.HTMLVideoElement) {
+                    event.currentTarget.currentTime = previewImageRef.current.currentTime;
+                  }
+                }}
+              />
+            )
+            : (
+              <img
+                ref={stitchPreviewMediaRef}
+                className="meme-editor-source-secondary"
+                src={stitchPreviewUrl}
+                alt=""
+                aria-hidden="true"
+              />
+            ))}
           {!outputUrl && (
             <canvas
               ref={captionCanvasRef}
@@ -2028,6 +2394,56 @@ export function MemeEditor({
                 ? "Video preview plays locally. Trim to 10 seconds or less before creating a GIF."
                 : "Caption preview updates as you type."}
         </p>
+        {mediaInfo?.isGif && gifFramePreviews.length > 0 && (
+          <section className="meme-editor-frame-inspector" aria-label="GIF frame inspector">
+            <header>
+              <strong>Frames · drag with arrows to reorder</strong>
+              <button
+                className="meme-editor-secondary"
+                type="button"
+                onClick={() => setIsPreviewPlaying((playing) => !playing)}
+              >
+                {isPreviewPlaying ? "Pause animation" : "Play animation"}
+              </button>
+            </header>
+            <div className="meme-editor-frame-strip">
+              {activeGifFrameOrder.map((frameIndex, position) => {
+                const frame = gifFramePreviews[frameIndex];
+                if (!frame) return null;
+                const timeMs = activeGifFrameOrder.slice(0, position).reduce(
+                  (total, index) => total + (gifFramePreviews[index]?.delayMs ?? 100),
+                  0,
+                );
+                return (
+                  <article
+                    className={position === selectedGifFramePosition ? "selected" : ""}
+                    key={`${position}-${frameIndex}`}
+                  >
+                    <button
+                      className="meme-editor-frame-preview"
+                      type="button"
+                      onClick={() => {
+                        setSelectedGifFramePosition(position);
+                        setPreviewTimeMs(Math.max(0, timeMs - timeline.startMs));
+                        setIsPreviewPlaying(false);
+                      }}
+                      aria-label={`Select frame ${position + 1}`}
+                    >
+                      <img src={frame.dataUrl} alt="" />
+                      <span>{position + 1} · {(frame.delayMs / 1000).toFixed(2)}s</span>
+                    </button>
+                    <div className="meme-editor-frame-actions">
+                      <button type="button" onClick={() => moveGifFrame(position, -1)} aria-label="Move frame earlier">←</button>
+                      <button type="button" onClick={() => moveGifFrame(position, 1)} aria-label="Move frame later">→</button>
+                      <button type="button" onClick={() => duplicateGifFrame(position)} aria-label="Duplicate frame">＋</button>
+                      <button type="button" onClick={() => deleteGifFrame(position)} aria-label="Delete frame">×</button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        )}
       </div>
       <form className="meme-editor-controls" onSubmit={createMeme}>
         <div>
@@ -2115,12 +2531,14 @@ export function MemeEditor({
             transform,
             effects: imageEffects,
             timeline,
+            gifOptions,
             outputPreset,
             gifColorCount,
             gifDithering,
             imageOutputFormat: resolvedImageOutputFormat,
             imageOutputQuality,
             videoOutputFormat,
+            includeSourceAudio,
           }}
           onReceiveSettings={applyCollaboratorSettings}
         />
@@ -2138,7 +2556,7 @@ export function MemeEditor({
               <input
                 type="range"
                 min="0"
-                max={Math.max(0, timeline.endMs - 20)}
+                max={Math.max(0, (mediaInfo.isGif ? gifSequenceDurationMs : mediaInfo.durationMs) - 20)}
                 step="10"
                 value={timeline.startMs}
                 onChange={(event) => {
@@ -2152,9 +2570,9 @@ export function MemeEditor({
               <input
                 type="range"
                 min={timeline.startMs + 20}
-                max={mediaInfo.durationMs}
+                max={mediaInfo.isGif ? gifSequenceDurationMs : mediaInfo.durationMs}
                 step="10"
-                value={timeline.endMs || mediaInfo.durationMs}
+                value={timeline.endMs || (mediaInfo.isGif ? gifSequenceDurationMs : mediaInfo.durationMs)}
                 onChange={(event) => {
                   setTimeline((current) => ({ ...current, endMs: Number(event.target.value) }));
                   invalidateOutput();
@@ -2198,15 +2616,25 @@ export function MemeEditor({
                 <select
                   value={timeline.speed}
                   onChange={(event) => {
-                    setTimeline((current) => ({ ...current, speed: Number(event.target.value) }));
+                    const speed = Number(event.target.value);
+                    setTimeline((current) => ({ ...current, speed }));
+                    if (mediaInfo.isVideo && previewImageRef.current) {
+                      previewImageRef.current.playbackRate = speed;
+                    }
+                    if (stitchPreviewMediaRef.current instanceof globalThis.HTMLVideoElement) {
+                      stitchPreviewMediaRef.current.playbackRate = speed;
+                    }
                     invalidateOutput();
                   }}
                 >
+                  <option value="0.25">0.25× slow motion</option>
                   <option value="0.5">0.5× slower</option>
                   <option value="0.75">0.75×</option>
                   <option value="1">Normal</option>
                   <option value="1.5">1.5×</option>
                   <option value="2">2× faster</option>
+                  <option value="3">3×</option>
+                  <option value="4">4× hyper-speed</option>
                 </select>
               </label>
               <label className="meme-editor-draw-toggle">
@@ -2220,8 +2648,166 @@ export function MemeEditor({
                 />
                 Reverse playback
               </label>
+              {(mediaInfo.isGif || videoOutputFormat === "gif") && (
+                <label className="meme-editor-draw-toggle">
+                  <input
+                    type="checkbox"
+                    checked={gifOptions.pingPong}
+                    onChange={(event) => {
+                      setGifOptions((current) => ({ ...current, pingPong: event.target.checked }));
+                      invalidateOutput();
+                    }}
+                  />
+                  Play forward, then backward
+                </label>
+              )}
             </div>
+            {mediaInfo.isVideo && <button className="meme-editor-secondary" type="button" onClick={exportComicStrip}>Create video-to-comic strip PNG</button>}
+            {(mediaInfo.isGif || videoOutputFormat === "gif") && (
+              <>
+                <label className="meme-editor-draw-toggle">
+                  <input
+                    type="checkbox"
+                    checked={gifOptions.loopCount === 0}
+                    onChange={(event) => {
+                      setGifOptions((current) => ({ ...current, loopCount: event.target.checked ? 0 : 1 }));
+                      invalidateOutput();
+                    }}
+                  />
+                  Loop forever
+                </label>
+                {gifOptions.loopCount !== 0 && (
+                  <label className="meme-editor-field">
+                    <span>Number of plays</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="100"
+                      value={gifOptions.loopCount}
+                      onChange={(event) => {
+                        setGifOptions((current) => ({
+                          ...current,
+                          loopCount: Math.max(1, Math.min(100, Number(event.target.value) || 1)),
+                        }));
+                        invalidateOutput();
+                      }}
+                    />
+                  </label>
+                )}
+                <label className="meme-editor-draw-toggle">
+                  <input
+                    type="checkbox"
+                    checked={gifOptions.glitchTransitions}
+                    onChange={(event) => {
+                      setGifOptions((current) => ({ ...current, glitchTransitions: event.target.checked }));
+                      invalidateOutput();
+                    }}
+                  />
+                  Add digital glitch bursts between frames
+                </label>
+                {gifOptions.glitchTransitions && (
+                  <label className="meme-editor-field">
+                    <span>Glitch burst frequency</span>
+                    <select
+                      value={gifOptions.glitchEvery}
+                      onChange={(event) => {
+                        setGifOptions((current) => ({ ...current, glitchEvery: Number(event.target.value) }));
+                        invalidateOutput();
+                      }}
+                    >
+                      <option value="4">Every 4 frames</option>
+                      <option value="8">Every 8 frames</option>
+                      <option value="12">Every 12 frames</option>
+                      <option value="20">Every 20 frames</option>
+                    </select>
+                  </label>
+                )}
+              </>
+            )}
           </div>
+        )}
+        {mediaInfo && !mediaInfo.isGif && (
+          <details className="meme-editor-media-tools">
+            <summary>Comparison & sound tools</summary>
+            {mediaInfo.isVideo || !mediaInfo.isGif ? (
+              <>
+                <label className="meme-editor-upload">
+                  <span>{stitchBlob ? `Comparison media: ${stitchBlob.name}` : "Choose a second image or video to stitch"}</span>
+                  <input
+                    type="file"
+                    accept={mediaInfo.isVideo ? "video/*" : "image/*"}
+                    onChange={(event) => {
+                      chooseAuxiliaryFile(event.target.files[0], "stitch");
+                      event.target.value = "";
+                    }}
+                  />
+                </label>
+                {stitchBlob && (
+                  <>
+                    <button
+                      className="meme-editor-secondary"
+                      type="button"
+                      onClick={() => {
+                        setIsPickingChromaColor(true);
+                        setMediaToolFeedback("Click the color to remove in the preview.");
+                      }}
+                    >
+                      Pick color from preview
+                    </button>
+                    <label className="meme-editor-field">
+                      <span>Comparison layout</span>
+                      <select value={stitchOrientation} onChange={(event) => {
+                        setStitchOrientation(event.target.value);
+                        invalidateOutput();
+                      }}>
+                        <option value="vertical">Side-by-side</option>
+                        <option value="horizontal">Top and bottom</option>
+                      </select>
+                    </label>
+                    <button className="meme-editor-secondary" type="button" onClick={() => {
+                      setStitchBlob(null);
+                      invalidateOutput();
+                    }}>Remove comparison media</button>
+                  </>
+                )}
+              </>
+            ) : null}
+            {mediaInfo.isVideo && (
+              <>
+                <label className="meme-editor-draw-toggle">
+                  <input type="checkbox" checked={includeSourceAudio} onChange={(event) => {
+                    setIncludeSourceAudio(event.target.checked);
+                    invalidateOutput();
+                  }} />
+                  Include the source video's audio track
+                </label>
+                <label className="meme-editor-upload">
+                  <span>{soundEffectBlob ? `Sound effect: ${soundEffectBlob.name}` : "Attach a sound effect (up to 5 MB)"}</span>
+                  <input type="file" accept="audio/*" onChange={(event) => {
+                    chooseAuxiliaryFile(event.target.files[0], "sound");
+                    event.target.value = "";
+                  }} />
+                </label>
+                {soundEffectBlob && (
+                  <>
+                    <label className="meme-editor-draw-toggle">
+                      <input type="checkbox" checked={soundEffectLoop} onChange={(event) => {
+                        setSoundEffectLoop(event.target.checked);
+                        invalidateOutput();
+                      }} />
+                      Loop sound effect to match video duration
+                    </label>
+                    <button className="meme-editor-secondary" type="button" onClick={() => {
+                      setSoundEffectBlob(null);
+                      invalidateOutput();
+                    }}>Remove sound effect</button>
+                  </>
+                )}
+                <small>Source audio and added effects are mixed locally into WebM/MP4 exports. GIF exports stay silent.</small>
+              </>
+            )}
+            {mediaToolFeedback && <p className="meme-editor-copy-feedback" role="status">{mediaToolFeedback}</p>}
+          </details>
         )}
         <div className="meme-editor-layer-list" role="group" aria-label="Text and sticker layers">
           {textLayers.map((layer) => (
@@ -2637,20 +3223,51 @@ export function MemeEditor({
               </>
             )}
             {selectedText.kind === "text" && (
-              <label className="meme-editor-field meme-font-size">
-                <span>Line spacing <strong>{(selectedText.lineSpacing ?? 1.08).toFixed(2)}×</strong></span>
-                <input
-                  type="range"
-                  min="0.8"
-                  max="2"
-                  step="0.05"
-                  value={selectedText.lineSpacing ?? 1.08}
-                  onChange={(event) => updateTextLayer(selectedText.id, {
-                    lineSpacing: Number(event.target.value),
-                  })}
-                  disabled={isExporting}
-                />
-              </label>
+              <>
+                <label className="meme-editor-field">
+                  <span>Kinetic typography entry</span>
+                  <select
+                    value={selectedText.animation ?? "none"}
+                    onChange={(event) => updateTextLayer(selectedText.id, { animation: event.target.value })}
+                    disabled={isExporting}
+                  >
+                    <option value="none">No animation</option>
+                    <option value="bounce">Bounce in</option>
+                    <option value="shake">Shake in</option>
+                    <option value="typewriter">Typewriter</option>
+                  </select>
+                </label>
+                {selectedText.animation && selectedText.animation !== "none" && (
+                  <label className="meme-editor-field">
+                    <span>Entry duration · {((selectedText.animationDurationMs ?? 900) / 1000).toFixed(1)}s</span>
+                    <input
+                      type="range"
+                      min="200"
+                      max="5000"
+                      step="100"
+                      value={selectedText.animationDurationMs ?? 900}
+                      onChange={(event) => updateTextLayer(selectedText.id, {
+                        animationDurationMs: Number(event.target.value),
+                      })}
+                      disabled={isExporting}
+                    />
+                  </label>
+                )}
+                <label className="meme-editor-field meme-font-size">
+                  <span>Line spacing <strong>{(selectedText.lineSpacing ?? 1.08).toFixed(2)}×</strong></span>
+                  <input
+                    type="range"
+                    min="0.8"
+                    max="2"
+                    step="0.05"
+                    value={selectedText.lineSpacing ?? 1.08}
+                    onChange={(event) => updateTextLayer(selectedText.id, {
+                      lineSpacing: Number(event.target.value),
+                    })}
+                    disabled={isExporting}
+                  />
+                </label>
+              </>
             )}
             <label className="meme-editor-field meme-font-size">
               <span>Rotation <strong>{selectedText.rotation ?? 0}°</strong></span>
@@ -2701,6 +3318,44 @@ export function MemeEditor({
                     />
                   </label>
                 </div>
+                {selectedText.kind === "text" && (
+                  <div className="meme-editor-subtitle-sync">
+                    <strong>Subtitle timing sync · drag either handle</strong>
+                    <div className="meme-editor-subtitle-track" aria-hidden="true">
+                      <span style={{
+                        left: `${Math.min(100, (selectedText.startMs ?? 0) / selectedDurationMs * 100)}%`,
+                        width: `${Math.max(0, Math.min(100, ((selectedText.endMs ?? selectedDurationMs) - (selectedText.startMs ?? 0)) / selectedDurationMs * 100))}%`,
+                      }} />
+                      <i style={{ left: `${Math.min(100, previewTimeMs / selectedDurationMs * 100)}%` }} />
+                    </div>
+                    <label className="meme-editor-field">
+                      <span>Caption starts · {formatTime(selectedText.startMs ?? 0)}</span>
+                      <input
+                        type="range"
+                        min="0"
+                        max={selectedDurationMs}
+                        step="50"
+                        value={selectedText.startMs ?? 0}
+                        onChange={(event) => updateTextLayer(selectedText.id, {
+                          startMs: Math.min(Number(event.target.value), selectedText.endMs ?? selectedDurationMs),
+                        })}
+                      />
+                    </label>
+                    <label className="meme-editor-field">
+                      <span>Caption ends · {formatTime(selectedText.endMs ?? selectedDurationMs)}</span>
+                      <input
+                        type="range"
+                        min={selectedText.startMs ?? 0}
+                        max={selectedDurationMs}
+                        step="50"
+                        value={selectedText.endMs ?? selectedDurationMs}
+                        onChange={(event) => updateTextLayer(selectedText.id, {
+                          endMs: Number(event.target.value),
+                        })}
+                      />
+                    </label>
+                  </div>
+                )}
                 <button
                   className="meme-editor-secondary"
                   type="button"
@@ -3021,6 +3676,45 @@ export function MemeEditor({
                 {label}
               </label>
             ))}
+            <label className="meme-editor-draw-toggle">
+              <input
+                type="checkbox"
+                checked={imageEffects.chromaKey}
+                onChange={(event) => updateImageEffect("chromaKey", event.target.checked)}
+              />
+              Remove a sampled color (chroma key)
+            </label>
+            {imageEffects.chromaKey && (
+              <>
+                <label className="meme-editor-field">
+                  <span>Key color</span>
+                  <input
+                    type="color"
+                    value={imageEffects.chromaKeyColor}
+                    onChange={(event) => {
+                      setImageEffects((current) => ({ ...current, chromaKeyColor: event.target.value }));
+                      invalidateOutput();
+                    }}
+                  />
+                </label>
+                <label className="meme-editor-field">
+                  <span>Color tolerance · {imageEffects.chromaKeyTolerance}</span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="255"
+                    value={imageEffects.chromaKeyTolerance}
+                    onChange={(event) => {
+                      setImageEffects((current) => ({
+                        ...current,
+                        chromaKeyTolerance: Number(event.target.value),
+                      }));
+                      invalidateOutput();
+                    }}
+                  />
+                </label>
+              </>
+            )}
           </div>
         </div>
         <div className="meme-editor-gif-quality">

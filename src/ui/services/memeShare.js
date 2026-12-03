@@ -108,6 +108,8 @@ function normalizeTextLayer(layer) {
       : "source-over",
     isWatermark: Boolean(layer.isWatermark),
     lineSpacing: boundedNumber(layer.lineSpacing, 1.08, 0.8, 2.5),
+    animation: ["bounce", "shake", "typewriter"].includes(layer.animation) ? layer.animation : "none",
+    animationDurationMs: boundedNumber(layer.animationDurationMs, 900, 200, 5000),
     color: /^#[0-9a-f]{6}$/i.test(layer.color) ? layer.color : "#ffffff",
     strokeColor: /^#[0-9a-f]{6}$/i.test(layer.strokeColor) ? layer.strokeColor : "#000000",
     strokeWidth: boundedNumber(layer.strokeWidth, 10, 1, 30),
@@ -171,6 +173,11 @@ export function normalizeMemeSettings(settings) {
       contrastBoost: Boolean(settings.effects?.contrastBoost),
       chromaticAberration: Boolean(settings.effects?.chromaticAberration),
       noise: Boolean(settings.effects?.noise),
+      chromaKey: Boolean(settings.effects?.chromaKey),
+      chromaKeyColor: /^#[0-9a-f]{6}$/i.test(settings.effects?.chromaKeyColor)
+        ? settings.effects.chromaKeyColor
+        : "#00ff00",
+      chromaKeyTolerance: boundedNumber(settings.effects?.chromaKeyTolerance, 90, 0, 255),
     },
     timeline: {
       startMs: boundedNumber(timeline.startMs, 0, 0, 3_600_000),
@@ -178,6 +185,17 @@ export function normalizeMemeSettings(settings) {
       speed: boundedNumber(timeline.speed, 1, 0.25, 4),
       reverse: Boolean(timeline.reverse),
     },
+    gifOptions: {
+      frameOrder: Array.isArray(settings.gifOptions?.frameOrder)
+        ? settings.gifOptions.frameOrder.slice(0, 240)
+          .filter((index) => Number.isInteger(index) && index >= 0 && index < 120)
+        : [],
+      loopCount: boundedNumber(settings.gifOptions?.loopCount, 0, 0, 100),
+      pingPong: Boolean(settings.gifOptions?.pingPong),
+      glitchTransitions: Boolean(settings.gifOptions?.glitchTransitions),
+      glitchEvery: boundedNumber(settings.gifOptions?.glitchEvery, 8, 2, 30),
+    },
+    includeSourceAudio: Boolean(settings.includeSourceAudio),
     outputPreset: OUTPUT_PRESETS.has(settings.outputPreset) ? settings.outputPreset : "original",
     gifColorCount: [128, 192, 256].includes(Number(settings.gifColorCount))
       ? Number(settings.gifColorCount)

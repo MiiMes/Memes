@@ -29,11 +29,22 @@ const settings = {
   videoOutputFormat: "gif",
   imageOutputFormat: "image/webp",
   imageOutputQuality: 0.75,
+  gifOptions: {
+    frameOrder: [2, 0, 0, 1],
+    loopCount: 3,
+    pingPong: true,
+    glitchTransitions: true,
+    glitchEvery: 12,
+  },
+  includeSourceAudio: true,
   effects: {
     pixelate: true,
     contrastBoost: true,
     chromaticAberration: false,
     noise: true,
+    chromaKey: true,
+    chromaKeyColor: "#00ff44",
+    chromaKeyTolerance: 120,
   },
 };
 
@@ -56,8 +67,11 @@ test("compressed share links round-trip all bounded editor settings", () => {
   assert.deepEqual(opened.settings.strokes, settings.strokes);
   assert.deepEqual(opened.settings.transform, settings.transform);
   assert.deepEqual(opened.settings.effects, settings.effects);
+  assert.deepEqual(opened.settings.gifOptions, settings.gifOptions);
+  assert.equal(opened.settings.includeSourceAudio, true);
   assert.equal(opened.settings.imageOutputFormat, "image/webp");
   assert.equal(opened.settings.imageOutputQuality, 0.75);
+  assert.equal(opened.settings.textLayers[0].animation, "none");
   assert.ok(url.includes("share=lz1."));
 });
 

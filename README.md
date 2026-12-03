@@ -41,12 +41,17 @@ the session.
 
 The browser-only meme editor accepts provider GIFs, uploaded images, and local
 MP4, WebM, Ogg, or QuickTime video files up to 20 MB. Video decoding and
-frame-by-frame GIF or video-only WebM/MP4 generation stay on-device; trim video
-to a maximum 10-second export. WebM and MP4 require canvas capture and
-`MediaRecorder`, contain no audio, and do not support reverse playback. MP4 is
-offered only when the browser reports a compatible encoder. Browser codec
-support varies by format. Animated GIFs can be trimmed,
-sped up, reversed, and exported with timed text layers. Text positions can be
+frame-by-frame GIF or WebM/MP4 generation stay on-device; trim video to a
+maximum 10-second export. WebM and MP4 require canvas capture and `MediaRecorder`
+and do not support reverse playback. Source-video audio is muted by default;
+source audio can be enabled and an optional sound effect (up to 5 MB) can be
+mixed into video exports locally. MP4 is offered only when the browser reports a compatible encoder. Browser codec support
+varies by format. Animated GIFs and animated WebP (where `ImageDecoder` is
+available) can be trimmed, reordered, duplicated, deleted, sped up, reversed,
+ping-ponged, and exported with a chosen loop count. GIF previews use the edited
+frame order and client-side speed setting. Kinetic text supports bounce, shake,
+and typewriter entry effects; digital glitch bursts can be added to animated
+exports. Text layers include drag-adjustable start/end timing bars. Text positions can be
 keyframed, including emoji sticker layers; optional face detection can suggest
 positions across sampled video frames. This is not arbitrary-object tracking.
 Canvas presets support square, landscape, portrait, and story
@@ -68,6 +73,10 @@ common alignment guides. Extracted template colors can be applied as text
 swatches, and an editable watermark layer can be added. Social export presets
 include 1:1, 16:9, and 9:16 crops. A local, 30-state history drawer supports
 undo/redo with Ctrl/Cmd+Z and Ctrl/Cmd+Y.
+The media tools also include video-to-comic-strip PNG export, a client-side
+chroma key with preview color sampling, image/video comparison stitching, and
+short-video sound-effect mixing. Comparison media and audio are local-only and
+are bundled in portable project files; share links do not include those assets.
 
 Batch variations render up to four alternate captions. Caption suggestions can
 use the browser's built-in on-device multimodal `LanguageModel` API to inspect

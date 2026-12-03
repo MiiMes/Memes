@@ -3,6 +3,9 @@ import test from "node:test";
 import {
   applyPixelEffectsToData,
   drawCaption,
+  drawMemeOverlays,
+  applyDigitalGlitchToData,
+  getGifRepeatCount,
   getMemeLayerBounds,
   getMemeLayerPointerTarget,
 } from "../src/ui/services/memeEditor.js";
@@ -160,4 +163,54 @@ test("chromatic aberration shifts color channels without changing alpha", () => 
     10, 50, 60, 128,
   ]);
   assert.deepEqual([...source], [10, 20, 30, 255, 40, 50, 60, 128]);
+});
+
+test("chroma key clears matching pixels while preserving other pixels", () => {
+  const source = new Uint8ClampedArray([
+    0, 255, 0, 255,
+    0, 240, 0, 255,
+  ]);
+  const keyed = applyPixelEffectsToData(source, 2, 1, {
+    chromaKey: true,
+    chromaKeyColor: "#00ff00",
+    chromaKeyTolerance: 0,
+  });
+
+  assert.deepEqual([...keyed], [0, 255, 0, 0, 0, 240, 0, 255]);
+});
+
+test("digital glitch bursts alter scheduled frames only", () => {
+  const frame = new Uint8ClampedArray(10 * 20 * 4);
+  for (let pixel = 0; pixel < 200; pixel += 1) {
+    frame[pixel * 4] = pixel % 255;
+    frame[pixel * 4 + 2] = (pixel * 3) % 255;
+    frame[pixel * 4 + 3] = 255;
+  }
+
+  assert.deepEqual([...applyDigitalGlitchToData(frame, 10, 20, 2)], [...frame]);
+  assert.notDeepEqual([...applyDigitalGlitchToData(frame, 10, 20, 7)], [...frame]);
+});
+
+test("typewriter text layers reveal characters over their entry duration", () => {
+  const context = createAdvancedTextContext();
+  drawMemeOverlays(context, [{
+    id: "typewriter",
+    kind: "text",
+    text: "hello",
+    position: "custom",
+    x: 0.5,
+    y: 0.5,
+    uppercase: false,
+    animation: "typewriter",
+    animationDurationMs: 1000,
+  }], [], 200, 120, 10, 400);
+
+  assert.deepEqual(context.fills.map(({ text }) => text), ["he"]);
+});
+
+test("GIF play counts map to repeat metadata including single-play exports", () => {
+  assert.equal(getGifRepeatCount(0), 0);
+  assert.equal(getGifRepeatCount(1), -1);
+  assert.equal(getGifRepeatCount(4), 3);
+  assert.equal(getGifRepeatCount(500), 99);
 });
