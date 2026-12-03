@@ -20,6 +20,21 @@ export const MEME_FORMATS = [
   { id: "music", label: "Now-playing card" },
   { id: "sign", label: "Hazard or street sign" },
   { id: "blank", label: "Blank template studio" },
+  { id: "political-compass", label: "Political compass" },
+  { id: "periodic-word", label: "Periodic table word" },
+  { id: "monster-card", label: "Pokémon-style monster stat & battle card" },
+  { id: "tabletop-card", label: "D&D-inspired spell & item card" },
+  { id: "dating-profile", label: "Tinder-style dating profile" },
+  { id: "retro-error", label: "Windows 95 / XP error dialog" },
+  { id: "game-review", label: "Steam-style game review card" },
+  { id: "contribution-graph", label: "Contribution graph painter" },
+  { id: "wiki-history", label: "Wikipedia edit history mockup" },
+  { id: "code-error", label: "VS Code syntax error screen" },
+  { id: "notification", label: "Mobile lockscreen notification" },
+  { id: "audio-wrapped", label: "Spotify Wrapped parody card" },
+  { id: "speedrun-split", label: "Speedrun split comparison" },
+  { id: "property-card", label: "Monopoly-inspired property card" },
+  { id: "split-flap", label: "Airport split-flap board" },
 ];
 
 const FORMAT_DIMENSIONS = {
@@ -34,6 +49,21 @@ const FORMAT_DIMENSIONS = {
   music: [1000, 1000],
   sign: [1000, 1000],
   blank: [1200, 900],
+  "political-compass": [1200, 900],
+  "periodic-word": [1200, 850],
+  "monster-card": [1200, 800],
+  "tabletop-card": [900, 1200],
+  "dating-profile": [900, 1200],
+  "retro-error": [900, 600],
+  "game-review": [1200, 760],
+  "contribution-graph": [1200, 430],
+  "wiki-history": [1200, 760],
+  "code-error": [1200, 800],
+  notification: [900, 1200],
+  "audio-wrapped": [1000, 1200],
+  "speedrun-split": [1200, 800],
+  "property-card": [850, 1150],
+  "split-flap": [1400, 760],
 };
 
 const TIER_ROWS = [
@@ -47,6 +77,7 @@ const TIER_ROWS = [
 
 const ALIGNMENT_ROWS = ["Lawful", "Neutral", "Chaotic"];
 const ALIGNMENT_COLUMNS = ["Good", "Neutral", "Evil"];
+const ELEMENT_SYMBOLS = `H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og`.split(" ");
 
 function boundedText(value, fallback = "", maxLength = 1000) {
   return String(value ?? fallback).trim().slice(0, maxLength);
@@ -55,6 +86,42 @@ function boundedText(value, fallback = "", maxLength = 1000) {
 function clamp(value, minimum, maximum, fallback) {
   const number = Number(value);
   return Number.isFinite(number) ? Math.min(maximum, Math.max(minimum, number)) : fallback;
+}
+
+export function wordToElementTiles(word) {
+  const letters = boundedText(word, "", 24).toLocaleUpperCase().replace(/[^A-Z]/g, "");
+  const elements = new Map(ELEMENT_SYMBOLS.map((symbol, index) => [
+    symbol.toLocaleUpperCase(),
+    { symbol, atomicNumber: index + 1, isElement: true },
+  ]));
+  const best = Array(letters.length + 1);
+  best[letters.length] = { tiles: [], customCount: 0 };
+
+  for (let index = letters.length - 1; index >= 0; index -= 1) {
+    const candidates = [];
+    for (const size of [2, 1]) {
+      if (index + size > letters.length) continue;
+      const element = elements.get(letters.slice(index, index + size));
+      if (!element) continue;
+      const next = best[index + size];
+      candidates.push({
+        tiles: [element, ...next.tiles],
+        customCount: next.customCount,
+      });
+    }
+    const next = best[index + 1];
+    candidates.push({
+      tiles: [{ symbol: letters[index], atomicNumber: null, isElement: false }, ...next.tiles],
+      customCount: next.customCount + 1,
+    });
+    best[index] = candidates.reduce((selected, candidate) =>
+      candidate.customCount < selected.customCount ||
+      (candidate.customCount === selected.customCount && candidate.tiles.length < selected.tiles.length)
+        ? candidate
+        : selected,
+    );
+  }
+  return best[0]?.tiles ?? [];
 }
 
 export function normalizeBlankTemplateAnchors(anchors) {
@@ -630,6 +697,781 @@ function drawBlankTemplate(context, template, anchors) {
   });
 }
 
+function drawPoliticalCompass(context, options) {
+  const width = 1200;
+  const height = 900;
+  const plot = { x: 200, y: 145, width: 900, height: 650 };
+  const centerX = plot.x + plot.width / 2;
+  const centerY = plot.y + plot.height / 2;
+  const economic = clamp(options.compassX, -10, 10, 0);
+  const authority = clamp(options.compassY, -10, 10, 0);
+  context.fillStyle = "#f4f3ef";
+  context.fillRect(0, 0, width, height);
+  drawWrappedText(context, options.compassTitle || "POLITICAL COMPASS", 100, 34, 1000, {
+    fontSize: 44, align: "center", weight: 800, maxLines: 1,
+  });
+  context.fillStyle = "#f4dddd";
+  context.fillRect(plot.x, plot.y, plot.width / 2, plot.height);
+  context.fillStyle = "#dce8f4";
+  context.fillRect(centerX, plot.y, plot.width / 2, plot.height);
+  context.strokeStyle = "#59616b";
+  context.lineWidth = 2;
+  for (let index = 0; index <= 10; index += 1) {
+    const x = plot.x + (plot.width / 10) * index;
+    const y = plot.y + (plot.height / 10) * index;
+    context.beginPath();
+    context.moveTo(x, plot.y);
+    context.lineTo(x, plot.y + plot.height);
+    context.moveTo(plot.x, y);
+    context.lineTo(plot.x + plot.width, y);
+    context.stroke();
+  }
+  context.strokeStyle = "#252a30";
+  context.lineWidth = 5;
+  context.beginPath();
+  context.moveTo(centerX, plot.y);
+  context.lineTo(centerX, plot.y + plot.height);
+  context.moveTo(plot.x, centerY);
+  context.lineTo(plot.x + plot.width, centerY);
+  context.stroke();
+  context.fillStyle = "#333";
+  context.font = "700 24px Arial, sans-serif";
+  context.textAlign = "left";
+  context.fillText("ECONOMIC LEFT", plot.x, plot.y + plot.height + 42);
+  context.textAlign = "right";
+  context.fillText("ECONOMIC RIGHT", plot.x + plot.width, plot.y + plot.height + 42);
+  context.textAlign = "center";
+  context.fillText("AUTHORITARIAN", centerX, plot.y - 20);
+  context.fillText("LIBERTARIAN", centerX, plot.y + plot.height + 78);
+  const pointX = centerX + (economic / 10) * (plot.width / 2);
+  const pointY = centerY - (authority / 10) * (plot.height / 2);
+  context.beginPath();
+  context.arc(pointX, pointY, 20, 0, Math.PI * 2);
+  context.fillStyle = "#e65246";
+  context.fill();
+  context.lineWidth = 5;
+  context.strokeStyle = "#fff";
+  context.stroke();
+  drawWrappedText(context, options.compassLabel || "Your position", pointX - 160, pointY + 28, 320, {
+    fontSize: 23, align: "center", weight: 700, maxLines: 2,
+  });
+}
+
+function drawPeriodicWord(context, word) {
+  const tiles = wordToElementTiles(word);
+  const columns = Math.min(6, Math.max(1, tiles.length));
+  const cardWidth = 165;
+  const cardHeight = 142;
+  const gap = 20;
+  const rows = Math.ceil(tiles.length / columns);
+  const startX = (1200 - columns * cardWidth - (columns - 1) * gap) / 2;
+  const startY = Math.max(190, (850 - rows * (cardHeight + gap)) / 2 + 65);
+  context.fillStyle = "#edf2e8";
+  context.fillRect(0, 0, 1200, 850);
+  drawWrappedText(context, "PERIODIC WORD BUILDER", 80, 36, 1040, {
+    fontSize: 42, align: "center", weight: 800, maxLines: 1,
+  });
+  drawWrappedText(context, boundedText(word, "MiiMes", 24), 100, 100, 1000, {
+    fontSize: 32, align: "center", color: "#526052", maxLines: 1,
+  });
+  tiles.forEach((tile, index) => {
+    const x = startX + (index % columns) * (cardWidth + gap);
+    const y = startY + Math.floor(index / columns) * (cardHeight + gap);
+    context.fillStyle = tile.isElement ? "#fffef8" : "#f8e6e1";
+    roundedRect(context, x, y, cardWidth, cardHeight, 12);
+    context.fill();
+    context.strokeStyle = tile.isElement ? "#587568" : "#c77a6d";
+    context.lineWidth = 4;
+    context.stroke();
+    context.fillStyle = "#4c5c53";
+    context.font = "600 19px Arial, sans-serif";
+    context.textAlign = "left";
+    context.fillText(tile.isElement ? String(tile.atomicNumber) : "CUSTOM", x + 13, y + 26);
+    context.fillStyle = "#202923";
+    context.font = `800 ${tile.symbol.length > 1 ? 64 : 76}px Arial, sans-serif`;
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText(tile.symbol, x + cardWidth / 2, y + 82);
+    context.fillStyle = "#66746a";
+    context.font = "600 16px Arial, sans-serif";
+    context.fillText(tile.isElement ? "ELEMENT" : "LETTER TILE", x + cardWidth / 2, y + 123);
+  });
+}
+
+function drawMonsterCard(context, options, portrait) {
+  context.fillStyle = "#d9e8f4";
+  context.fillRect(0, 0, 1200, 800);
+  context.fillStyle = "#f3ca69";
+  roundedRect(context, 42, 34, 1116, 730, 26);
+  context.fill();
+  context.fillStyle = "#fff8de";
+  roundedRect(context, 58, 50, 1084, 698, 20);
+  context.fill();
+  context.fillStyle = "#344d70";
+  context.font = "800 24px Arial, sans-serif";
+  context.textAlign = "left";
+  context.fillText("FAN-MADE MONSTER BATTLE MOCKUP", 90, 92);
+  drawWrappedText(context, options.monsterName || "Meme-saur", 90, 118, 710, {
+    fontSize: 54, weight: 800, maxLines: 1,
+  });
+  context.fillStyle = "#596b82";
+  context.font = "700 27px Arial, sans-serif";
+  context.textAlign = "right";
+  context.fillText(`Lv. ${boundedText(options.monsterLevel, "25", 3)}`, 1090, 157);
+  context.fillStyle = "#24334a";
+  roundedRect(context, 90, 194, 1020, 360, 12);
+  context.fill();
+  if (portrait) drawContain(context, portrait, 110, 208, 980, 332);
+  else {
+    context.fillStyle = "#8097ad";
+    context.beginPath();
+    context.arc(600, 370, 110, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = "#fff";
+    context.font = "700 92px Arial, sans-serif";
+    context.textAlign = "center";
+    context.fillText("?", 600, 400);
+  }
+  context.fillStyle = "#dce5ec";
+  roundedRect(context, 90, 570, 1020, 112, 14);
+  context.fill();
+  const stats = [
+    ["HP", options.monsterHp || "120"],
+    ["ATK", options.monsterAttack || "85"],
+    ["DEF", options.monsterDefense || "72"],
+    ["TYPE", options.monsterType || "Meme"],
+  ];
+  stats.forEach(([label, value], index) => {
+    const x = 120 + index * 250;
+    context.fillStyle = "#435a70";
+    context.font = "700 20px Arial, sans-serif";
+    context.textAlign = "left";
+    context.fillText(label, x, 610);
+    drawWrappedText(context, value, x, 624, 205, { fontSize: 29, weight: 800, maxLines: 1 });
+  });
+  context.fillStyle = "#1f2e43";
+  roundedRect(context, 90, 698, 1020, 39, 8);
+  context.fill();
+  drawWrappedText(context, options.battleText || "A wild situation appeared!", 112, 704, 975, {
+    fontSize: 21, color: "#fff", weight: 700, maxLines: 1,
+  });
+}
+
+function drawTabletopCard(context, options) {
+  context.fillStyle = "#d9d0b8";
+  context.fillRect(0, 0, 900, 1200);
+  context.fillStyle = "#f7f0dc";
+  context.fillRect(34, 34, 832, 1132);
+  context.strokeStyle = "#564832";
+  context.lineWidth = 8;
+  context.strokeRect(48, 48, 804, 1104);
+  context.strokeStyle = "#ab8f58";
+  context.lineWidth = 2;
+  context.strokeRect(62, 62, 776, 1076);
+  context.fillStyle = "#382d23";
+  context.font = "700 22px Georgia, serif";
+  context.textAlign = "left";
+  context.fillText("TABLETOP FANTASY CARD · FAN-MADE MOCKUP", 92, 113);
+  drawWrappedText(context, options.cardName || "Spell or Item Name", 92, 155, 716, {
+    fontSize: 52, fontFamily: "Georgia, serif", weight: 700, maxLines: 2,
+  });
+  context.fillStyle = "#876336";
+  context.fillRect(92, 275, 716, 5);
+  const cardType = options.cardKind === "Item" ? "WONDROUS ITEM" : "SPELL";
+  drawWrappedText(context, `${cardType} · ${options.cardRarity || "Common"} · Level ${options.cardLevel || "1"}`, 98, 302, 700, {
+    fontSize: 23, color: "#5c4931", fontStyle: "italic", weight: 500, maxLines: 2,
+  });
+  drawWrappedText(context, options.cardRequirements || "Casting time / attunement: one action", 98, 380, 700, {
+    fontSize: 25, fontFamily: "Georgia, serif", maxLines: 3,
+  });
+  context.strokeStyle = "#b09b74";
+  context.lineWidth = 2;
+  context.beginPath();
+  context.moveTo(98, 490);
+  context.lineTo(802, 490);
+  context.stroke();
+  context.fillStyle = "#4d3d2c";
+  context.font = "700 24px Georgia, serif";
+  context.textAlign = "left";
+  context.fillText("DESCRIPTION", 98, 538);
+  drawWrappedText(context, options.cardDescription || "Describe the curious spell, artifact, or enchanted trinket.", 98, 566, 700, {
+    fontSize: 26, fontFamily: "Georgia, serif", weight: 400, maxLines: 8, lineHeight: 1.4,
+  });
+  context.fillStyle = "#4d3d2c";
+  context.font = "700 24px Georgia, serif";
+  context.fillText("EFFECT", 98, 865);
+  drawWrappedText(context, options.cardEffect || "Add a memorable effect or a dubious side effect.", 98, 895, 700, {
+    fontSize: 25, fontFamily: "Georgia, serif", weight: 400, maxLines: 5, lineHeight: 1.35,
+  });
+  context.fillStyle = "#76654a";
+  context.font = "italic 17px Georgia, serif";
+  context.textAlign = "center";
+  context.fillText("Original mockup layout · Not an official game card", 450, 1095);
+}
+
+function drawDatingProfile(context, options, portrait) {
+  context.fillStyle = "#e9e9ef";
+  context.fillRect(0, 0, 900, 1200);
+  roundedRect(context, 46, 42, 808, 1116, 32);
+  context.fillStyle = "#fff";
+  context.fill();
+  context.save();
+  context.beginPath();
+  roundedRect(context, 64, 60, 772, 790, 26);
+  context.clip();
+  if (portrait) drawCover(context, portrait, 64, 60, 772, 790);
+  else {
+    const gradient = context.createLinearGradient(64, 60, 836, 850);
+    gradient.addColorStop(0, "#f2a58b");
+    gradient.addColorStop(1, "#8058a8");
+    context.fillStyle = gradient;
+    context.fillRect(64, 60, 772, 790);
+    drawWrappedText(context, options.profileName || "Your name", 100, 390, 700, {
+      fontSize: 52, color: "#fff", align: "center", weight: 800, maxLines: 2,
+    });
+  }
+  context.restore();
+  const name = boundedText(options.profileName, "Your name", 50);
+  const age = boundedText(options.profileAge, "27", 3);
+  drawWrappedText(context, `${name}, ${age}`, 92, 875, 710, {
+    fontSize: 52, weight: 800, maxLines: 1,
+  });
+  drawWrappedText(context, options.profileDistance || "Nearby · probably", 96, 945, 700, {
+    fontSize: 23, color: "#6d6d75", weight: 500, maxLines: 1,
+  });
+  drawWrappedText(context, options.profileBio || "Seeking someone who also reads the whole menu.", 96, 990, 700, {
+    fontSize: 26, weight: 400, maxLines: 4, lineHeight: 1.35,
+  });
+  context.fillStyle = "#f8f2f4";
+  context.beginPath();
+  context.arc(310, 1105, 43, 0, Math.PI * 2);
+  context.fill();
+  context.beginPath();
+  context.arc(590, 1105, 43, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = "#df607c";
+  context.font = "700 42px Arial, sans-serif";
+  context.textAlign = "center";
+  context.fillText("×", 310, 1120);
+  context.fillStyle = "#dc4e70";
+  context.fillText("♥", 590, 1120);
+  context.fillStyle = "#8c5363";
+  context.font = "600 15px Arial, sans-serif";
+  context.fillText("SATIRE PROFILE MOCKUP", 450, 1150);
+}
+
+function drawRetroError(context, options) {
+  const isXp = options.errorStyle === "xp";
+  context.fillStyle = isXp ? "#2a63ae" : "#008080";
+  context.fillRect(0, 0, 900, 600);
+  const x = 112;
+  const y = 112;
+  const width = 676;
+  const height = 378;
+  context.fillStyle = isXp ? "#f5f5f5" : "#c0c0c0";
+  context.fillRect(x, y, width, height);
+  context.strokeStyle = "#fff";
+  context.lineWidth = 4;
+  context.beginPath();
+  context.moveTo(x, y + height);
+  context.lineTo(x, y);
+  context.lineTo(x + width, y);
+  context.stroke();
+  context.strokeStyle = "#555";
+  context.beginPath();
+  context.moveTo(x + width, y);
+  context.lineTo(x + width, y + height);
+  context.lineTo(x, y + height);
+  context.stroke();
+  context.fillStyle = isXp ? "#2463bc" : "#000080";
+  context.fillRect(x + 8, y + 8, width - 16, 44);
+  context.fillStyle = "#fff";
+  context.font = "700 22px Arial, sans-serif";
+  context.textAlign = "left";
+  context.fillText(options.errorTitle || "System message", x + 22, y + 37);
+  context.fillStyle = "#bd2d2d";
+  context.beginPath();
+  context.arc(x + 86, y + 142, 38, 0, Math.PI * 2);
+  context.fill();
+  context.strokeStyle = "#fff";
+  context.lineWidth = 8;
+  context.beginPath();
+  context.moveTo(x + 70, y + 126);
+  context.lineTo(x + 102, y + 158);
+  context.moveTo(x + 102, y + 126);
+  context.lineTo(x + 70, y + 158);
+  context.stroke();
+  drawWrappedText(context, options.errorMessage || "Something went wrong. Please try again after a reboot.", x + 150, y + 92, 458, {
+    fontSize: 27, weight: 500, maxLines: 5,
+  });
+  context.fillStyle = "#202020";
+  context.font = "18px Arial, sans-serif";
+  context.textAlign = "center";
+  context.fillText(options.errorCode || "Error code: 0x0000MEME", x + width / 2, y + 278);
+  const buttonWidth = 150;
+  const buttonX = x + (width - buttonWidth) / 2;
+  context.fillStyle = isXp ? "#e5e5e5" : "#c0c0c0";
+  context.fillRect(buttonX, y + 310, buttonWidth, 42);
+  context.strokeStyle = "#fff";
+  context.lineWidth = 3;
+  context.strokeRect(buttonX, y + 310, buttonWidth, 42);
+  context.strokeStyle = "#555";
+  context.strokeRect(buttonX + 3, y + 313, buttonWidth - 6, 36);
+  context.fillStyle = "#111";
+  context.font = "600 18px Arial, sans-serif";
+  context.fillText(options.errorButton || "OK", x + width / 2, y + 337);
+  context.fillStyle = "#ffffffa8";
+  context.font = "14px Arial, sans-serif";
+  context.fillText(isXp ? "XP-INSPIRED SATIRE MOCKUP" : "RETRO ERROR SATIRE MOCKUP", 450, 548);
+}
+
+function drawGameReview(context, options) {
+  context.fillStyle = "#17202a";
+  context.fillRect(0, 0, 1200, 760);
+  context.fillStyle = "#d9e0e7";
+  context.font = "700 21px Arial, sans-serif";
+  context.textAlign = "left";
+  context.fillText("GAME REVIEW · MOCKUP", 64, 62);
+  roundedRect(context, 54, 88, 1092, 620, 12);
+  context.fillStyle = "#202c37";
+  context.fill();
+  drawWrappedText(context, options.gameTitle || "A game worth reviewing", 92, 122, 1020, {
+    fontSize: 42, color: "#fff", weight: 700, maxLines: 1,
+  });
+  context.fillStyle = "#0e151d";
+  roundedRect(context, 92, 200, 1016, 116, 8);
+  context.fill();
+  context.fillStyle = options.reviewRecommended === "no" ? "#d35b4f" : "#76ad54";
+  context.fillRect(92, 200, 14, 116);
+  context.fillStyle = "#fff";
+  context.font = "700 22px Arial, sans-serif";
+  context.textAlign = "left";
+  context.fillText(options.reviewRecommended === "no" ? "NOT RECOMMENDED" : "RECOMMENDED", 128, 242);
+  context.fillStyle = "#b3c1cd";
+  context.font = "18px Arial, sans-serif";
+  context.fillText(`${boundedText(options.reviewAuthor, "Player One", 60)}  ·  ${boundedText(options.reviewHours, "12", 8)} hours played`, 128, 280);
+  drawWrappedText(context, options.reviewText || "A very considered opinion about this game goes here.", 128, 355, 930, {
+    fontSize: 31, color: "#e5e9ec", weight: 400, maxLines: 7, lineHeight: 1.4,
+  });
+  context.fillStyle = "#8795a1";
+  context.font = "16px Arial, sans-serif";
+  context.textAlign = "right";
+  context.fillText("PARODY UI · NOT AFFILIATED WITH A STORE", 1100, 680);
+}
+
+function drawContributionGraph(context, cells) {
+  const palette = ["#202a33", "#0e4429", "#006d32", "#26a641", "#39d353"];
+  const contributions = Array.isArray(cells) ? cells : [];
+  context.fillStyle = "#0d1117";
+  context.fillRect(0, 0, 1200, 430);
+  context.fillStyle = "#e6edf3";
+  context.font = "700 26px Arial, sans-serif";
+  context.textAlign = "left";
+  context.fillText("CONTRIBUTIONS · CUSTOM PIXEL ART", 72, 62);
+  context.fillStyle = "#7d8590";
+  context.font = "16px Arial, sans-serif";
+  context.fillText("Each square is a day · 52 weeks", 72, 94);
+  const cellSize = 14;
+  const gap = 5;
+  const startX = 155;
+  const startY = 155;
+  ["Mon", "Wed", "Fri"].forEach((label, index) => {
+    context.fillStyle = "#8b949e";
+    context.font = "15px Arial, sans-serif";
+    context.textAlign = "right";
+    context.fillText(label, 130, startY + index * 2 * (cellSize + gap) + 12);
+  });
+  for (let week = 0; week < 52; week += 1) {
+    for (let day = 0; day < 7; day += 1) {
+      const rawLevel = Number(contributions[week * 7 + day]);
+      const level = Number.isFinite(rawLevel) ? Math.min(4, Math.max(0, Math.floor(rawLevel))) : 0;
+      context.fillStyle = palette[level];
+      roundedRect(context, startX + week * (cellSize + gap), startY + day * (cellSize + gap), cellSize, cellSize, 3);
+      context.fill();
+    }
+  }
+  context.fillStyle = "#8b949e";
+  context.font = "15px Arial, sans-serif";
+  context.textAlign = "right";
+  context.fillText("Less", 1010, 330);
+  palette.forEach((color, index) => {
+    context.fillStyle = color;
+    context.fillRect(1020 + index * 24, 316, 17, 17);
+  });
+  context.fillStyle = "#8b949e";
+  context.textAlign = "left";
+  context.fillText("More", 1148, 330);
+}
+
+function drawWikiHistory(context, options) {
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, 1200, 760);
+  context.fillStyle = "#315b87";
+  context.fillRect(54, 42, 60, 60);
+  context.fillStyle = "#fff";
+  context.font = "700 40px Georgia, serif";
+  context.textAlign = "center";
+  context.fillText("W", 84, 84);
+  drawWrappedText(context, "Revision history · illustrative mockup", 142, 50, 970, {
+    fontSize: 34, color: "#263d53", weight: 700, maxLines: 1,
+  });
+  context.fillStyle = "#235b91";
+  context.font = "700 30px Georgia, serif";
+  context.textAlign = "left";
+  context.fillText(options.wikiTitle || "The Very Important Page", 62, 154);
+  context.fillStyle = "#eaf1f8";
+  context.fillRect(62, 185, 1076, 48);
+  context.fillStyle = "#33485c";
+  context.font = "700 17px Arial, sans-serif";
+  context.fillText("DATE / EDITOR / REVISION SUMMARY", 82, 216);
+  const edits = boundedText(options.wikiEdits, "", 1200).split(/\r?\n/)
+    .map((summary) => boundedText(summary, "", 120))
+    .filter(Boolean)
+    .slice(0, 8);
+  const summaries = edits.length ? edits : [
+    "Fixed a typo in the very important section",
+    "Added a citation from a suspiciously confident source",
+    "Reverted an edit made by my past self",
+  ];
+  summaries.forEach((summary, index) => {
+    const y = 246 + index * 55;
+    context.fillStyle = index % 2 ? "#fff" : "#f7f9fb";
+    context.fillRect(62, y, 1076, 54);
+    context.fillStyle = "#5b6874";
+    context.font = "16px Arial, sans-serif";
+    context.textAlign = "left";
+    context.fillText(`${options.wikiDate || "Today"}  ·  ${options.wikiEditor || "Anonymous editor"}`, 82, y + 21);
+    drawWrappedText(context, summary, 82, y + 27, 1010, {
+      fontSize: 17, color: "#275d91", weight: 500, maxLines: 1,
+    });
+  });
+  context.fillStyle = "#8b949e";
+  context.font = "14px Arial, sans-serif";
+  context.textAlign = "right";
+  context.fillText("SATIRE MOCKUP · NOT A REAL EDIT LOG", 1138, 720);
+}
+
+function drawCodeError(context, options) {
+  context.fillStyle = "#1e1e1e";
+  context.fillRect(0, 0, 1200, 800);
+  context.fillStyle = "#333";
+  context.fillRect(0, 0, 1200, 48);
+  context.fillStyle = "#e2e2e2";
+  context.font = "600 17px Arial, sans-serif";
+  context.textAlign = "left";
+  context.fillText(`CODE EDITOR MOCKUP · ${boundedText(options.codeLanguage, "JavaScript", 30)}`, 28, 30);
+  context.fillStyle = "#252526";
+  context.fillRect(0, 48, 1200, 704);
+  const lines = boundedText(options.codeSnippet, "const answer = 42;\nconsole.log(answr);", 1100).split(/\r?\n/).slice(0, 22);
+  const errorLine = Math.round(clamp(options.codeErrorLine, 1, lines.length, 2));
+  const lineHeight = 29;
+  lines.forEach((line, index) => {
+    const y = 98 + index * lineHeight;
+    if (index + 1 === errorLine) {
+      context.fillStyle = "#3b2525";
+      context.fillRect(62, y - 21, 1120, lineHeight);
+    }
+    context.fillStyle = index + 1 === errorLine ? "#f48771" : "#858585";
+    context.font = "16px ui-monospace, monospace";
+    context.textAlign = "right";
+    context.fillText(String(index + 1), 46, y);
+    context.fillStyle = "#d4d4d4";
+    context.textAlign = "left";
+    const displayLine = line.slice(0, 94);
+    context.fillText(displayLine, 82, y);
+    if (index + 1 === errorLine && displayLine) {
+      const prefixWidth = context.measureText(displayLine.slice(0, Math.min(12, displayLine.length))).width;
+      const underlineWidth = Math.max(26, Math.min(260, context.measureText(displayLine).width / 2));
+      context.beginPath();
+      context.moveTo(82 + prefixWidth, y + 5);
+      for (let step = 0; step < underlineWidth; step += 8) {
+        context.lineTo(82 + prefixWidth + step, y + (step % 16 ? 7 : 3));
+      }
+      context.strokeStyle = "#f14c4c";
+      context.lineWidth = 2;
+      context.stroke();
+    }
+  });
+  context.fillStyle = "#181818";
+  context.fillRect(0, 752, 1200, 48);
+  context.fillStyle = "#f48771";
+  context.font = "600 18px ui-monospace, monospace";
+  context.textAlign = "left";
+  context.fillText(`×  ${boundedText(options.codeError, "Unexpected token. Did you mean to spell that variable correctly?", 140)}`, 24, 782);
+}
+
+function drawNotification(context, options) {
+  const isAndroid = options.notificationStyle === "android";
+  const gradient = context.createLinearGradient(0, 0, 900, 1200);
+  gradient.addColorStop(0, "#40506b");
+  gradient.addColorStop(1, "#b2a1a0");
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 900, 1200);
+  context.fillStyle = "#ffffff99";
+  context.font = "500 24px Arial, sans-serif";
+  context.textAlign = "center";
+  context.fillText("MON  ·  JUNE 12", 450, 230);
+  drawWrappedText(context, options.lockscreenTime || "9:41", 100, 250, 700, {
+    fontSize: 112, color: "#fff", weight: 300, align: "center", maxLines: 1,
+  });
+  roundedRect(context, 48, 605, 804, 264, isAndroid ? 30 : 20);
+  context.fillStyle = "#f3f4f6e8";
+  context.fill();
+  context.fillStyle = "#6b7280";
+  context.font = "700 17px Arial, sans-serif";
+  context.textAlign = "left";
+  context.fillText(`${boundedText(options.notificationApp, "MESSAGES", 32).toLocaleUpperCase()}  ·  ${options.notificationTime || "now"}`, 84, 652);
+  context.fillStyle = "#31343a";
+  context.font = "700 25px Arial, sans-serif";
+  context.fillText(options.notificationSender || "A very important person", 84, 700);
+  drawWrappedText(context, options.notificationText || "Your notification text goes here.", 84, 730, 720, {
+    fontSize: 23, color: "#41444a", weight: 400, maxLines: 4, lineHeight: 1.3,
+  });
+  context.fillStyle = "#ffffffb8";
+  context.font = "600 15px Arial, sans-serif";
+  context.textAlign = "center";
+  context.fillText(`${isAndroid ? "ANDROID" : "IOS"}-INSPIRED NOTIFICATION MOCKUP`, 450, 1120);
+}
+
+function drawAudioWrapped(context, options) {
+  const gradient = context.createLinearGradient(0, 0, 1000, 1200);
+  gradient.addColorStop(0, "#f8c645");
+  gradient.addColorStop(0.52, "#f47848");
+  gradient.addColorStop(1, "#d9508b");
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 1000, 1200);
+  context.fillStyle = "#171717";
+  context.font = "800 32px Arial, sans-serif";
+  context.textAlign = "left";
+  context.fillText(`${boundedText(options.wrappedYear, "2025", 4)} · YOUR YEAR IN AUDIO`, 72, 92);
+  context.fillStyle = "#fff";
+  context.font = "800 92px Arial, sans-serif";
+  context.fillText("YOUR TOP", 72, 236);
+  context.fillText("ARTIST", 72, 332);
+  drawWrappedText(context, options.wrappedArtist || "The Artist You Pretend Not to Like", 74, 390, 850, {
+    fontSize: 54, color: "#fff", weight: 800, maxLines: 2,
+  });
+  roundedRect(context, 72, 620, 856, 206, 24);
+  context.fillStyle = "#241f25bb";
+  context.fill();
+  context.fillStyle = "#f8d257";
+  context.font = "800 68px Arial, sans-serif";
+  context.textAlign = "left";
+  context.fillText(boundedText(options.wrappedMinutes, "42,069", 12), 112, 710);
+  context.fillStyle = "#fff";
+  context.font = "600 27px Arial, sans-serif";
+  context.fillText("MINUTES LISTENED", 116, 765);
+  context.fillStyle = "#fff";
+  context.font = "600 25px Arial, sans-serif";
+  context.fillText("YOUR TOP TRACK", 78, 900);
+  drawWrappedText(context, options.wrappedTrack || "The Song You Played on Repeat", 78, 940, 840, {
+    fontSize: 37, color: "#fff", weight: 700, maxLines: 2,
+  });
+  context.font = "700 23px Arial, sans-serif";
+  context.fillText(boundedText(options.wrappedGenre, "Genre: Existential Pop", 80), 78, 1100);
+  context.font = "14px Arial, sans-serif";
+  context.fillText("PARODY STATS · NOT CONNECTED TO A MUSIC SERVICE", 78, 1154);
+}
+
+function parseRunTime(value) {
+  const parts = boundedText(value, "", 20).split(":");
+  if (parts.length < 2 || parts.length > 3) return null;
+  const seconds = Number(parts.at(-1));
+  const minutes = Number(parts.at(-2));
+  const hours = parts.length === 3 ? Number(parts[0]) : 0;
+  if (![seconds, minutes, hours].every(Number.isFinite) || seconds >= 60 || minutes >= 60 && parts.length === 3) {
+    return null;
+  }
+  return hours * 3600 + minutes * 60 + seconds;
+}
+
+function formatRunTime(seconds) {
+  const sign = seconds < 0 ? "-" : "+";
+  const absolute = Math.abs(seconds);
+  const hours = Math.floor(absolute / 3600);
+  const minutes = Math.floor((absolute % 3600) / 60);
+  const remainder = (absolute % 60).toFixed(2).padStart(5, "0");
+  return `${sign}${hours ? `${String(hours).padStart(2, "0")}:` : ""}${String(minutes).padStart(2, "0")}:${remainder}`;
+}
+
+function drawSpeedrunSplit(context, options) {
+  const width = 1200;
+  context.fillStyle = "#10151d";
+  context.fillRect(0, 0, width, 800);
+  context.fillStyle = "#1e2937";
+  context.fillRect(0, 0, width, 124);
+  context.fillStyle = "#fff";
+  context.font = "800 30px Arial, sans-serif";
+  context.textAlign = "left";
+  context.fillText(boundedText(options.speedrunGame, "Game Name", 50), 48, 54);
+  context.fillStyle = "#aab8c7";
+  context.font = "600 20px Arial, sans-serif";
+  context.fillText(`${boundedText(options.speedrunCategory, "Any%", 40)}  ·  ${boundedText(options.speedrunRunner, "Runner", 40)}`, 48, 91);
+  context.fillStyle = "#e6bd4b";
+  context.font = "700 21px Arial, sans-serif";
+  context.textAlign = "right";
+  context.fillText("LIVE SPLIT COMPARISON", 1152, 62);
+  roundedRect(context, 58, 166, 1084, 506, 14);
+  context.fillStyle = "#f2f3f4";
+  context.fill();
+  context.fillStyle = "#dce2e7";
+  context.fillRect(58, 166, 1084, 72);
+  context.fillStyle = "#3a4651";
+  context.font = "700 23px Arial, sans-serif";
+  context.textAlign = "left";
+  context.fillText(options.speedrunSplit || "Current split", 94, 210);
+  const personalBest = options.speedrunPb || "12:34.56";
+  const current = options.speedrunCurrent || "12:39.10";
+  const pbSeconds = parseRunTime(personalBest);
+  const currentSeconds = parseRunTime(current);
+  const delta = pbSeconds === null || currentSeconds === null ? null : currentSeconds - pbSeconds;
+  const deltaLabel = delta === null ? boundedText(options.speedrunDelta, "—", 20) : formatRunTime(delta);
+  const faster = delta !== null && delta <= 0;
+  const rows = [
+    ["PERSONAL BEST", personalBest, "#586c83"],
+    ["CURRENT RUN", current, "#287d64"],
+    ["DELTA", deltaLabel, faster ? "#27835e" : "#bd4b4b"],
+  ];
+  rows.forEach(([label, value, color], index) => {
+    const y = 294 + index * 108;
+    context.fillStyle = "#e1e5e9";
+    context.fillRect(94, y, 1010, 82);
+    context.fillStyle = color;
+    context.fillRect(94, y, 14, 82);
+    context.fillStyle = "#56616b";
+    context.font = "700 18px Arial, sans-serif";
+    context.fillText(label, 136, y + 31);
+    context.fillStyle = color;
+    context.font = "800 34px ui-monospace, monospace";
+    context.textAlign = "right";
+    context.fillText(value, 1070, y + 55);
+    context.textAlign = "left";
+  });
+  context.fillStyle = "#74808a";
+  context.font = "15px Arial, sans-serif";
+  context.textAlign = "right";
+  context.fillText("FAN-MADE TIMER OVERLAY", 1100, 725);
+}
+
+function drawPropertyCard(context, options) {
+  const colors = {
+    brown: "#95633c",
+    lightBlue: "#91cfe3",
+    pink: "#bd78a7",
+    orange: "#e98945",
+    red: "#cf514a",
+    yellow: "#e4c54b",
+    green: "#4b9b66",
+    darkBlue: "#456cae",
+  };
+  context.fillStyle = "#f4f1e8";
+  context.fillRect(0, 0, 850, 1150);
+  context.fillStyle = "#3e3426";
+  context.fillRect(40, 40, 770, 1070);
+  context.fillStyle = "#fffdf2";
+  context.fillRect(54, 54, 742, 1042);
+  context.fillStyle = colors[options.propertyGroup] ?? colors.red;
+  context.fillRect(82, 84, 686, 250);
+  context.strokeStyle = "#3e3426";
+  context.lineWidth = 4;
+  context.strokeRect(82, 84, 686, 250);
+  drawWrappedText(context, boundedText(options.propertyName, "MEME STREET", 40).toLocaleUpperCase(), 112, 158, 626, {
+    fontSize: 52, align: "center", weight: 800, maxLines: 2,
+  });
+  const rows = [
+    ["RENT", options.propertyRent || "$20"],
+    ["With 1 upgrade", options.propertyRentOne || "$100"],
+    ["With 2 upgrades", options.propertyRentTwo || "$300"],
+  ];
+  rows.forEach(([label, value], index) => {
+    const y = 400 + index * 78;
+    context.fillStyle = "#29251f";
+    context.font = "500 25px Georgia, serif";
+    context.textAlign = "left";
+    context.fillText(label, 118, y);
+    context.textAlign = "right";
+    context.font = "700 25px Georgia, serif";
+    context.fillText(value, 730, y);
+  });
+  context.strokeStyle = "#8e877a";
+  context.lineWidth = 2;
+  context.beginPath();
+  context.moveTo(108, 660);
+  context.lineTo(742, 660);
+  context.stroke();
+  drawWrappedText(context, `PRICE  ${options.propertyPrice || "$200"}`, 112, 698, 626, {
+    fontSize: 28, align: "center", weight: 700, maxLines: 1,
+  });
+  drawWrappedText(context, `OWNER  ${options.propertyOwner || "Unclaimed"}`, 112, 770, 626, {
+    fontSize: 25, align: "center", weight: 500, maxLines: 2,
+  });
+  drawWrappedText(context, "ORIGINAL BOARD-GAME PROPERTY MOCKUP", 110, 1015, 630, {
+    fontSize: 17, align: "center", color: "#706859", weight: 700, maxLines: 1,
+  });
+}
+
+function drawFlapField(context, value, x, y, width, maxCharacters) {
+  const text = boundedText(value, "", maxCharacters).toLocaleUpperCase().padEnd(maxCharacters, " ");
+  const gap = 3;
+  const cellWidth = width / maxCharacters;
+  for (let index = 0; index < maxCharacters; index += 1) {
+    const cellX = x + index * cellWidth;
+    context.fillStyle = "#11171a";
+    context.fillRect(cellX, y, cellWidth - gap, 48);
+    context.fillStyle = "#222a2e";
+    context.fillRect(cellX, y + 23, cellWidth - gap, 2);
+    context.fillStyle = "#e7b961";
+    context.font = `700 ${Math.min(23, cellWidth * 0.62)}px ui-monospace, monospace`;
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText(text[index], cellX + (cellWidth - gap) / 2, y + 24);
+  }
+}
+
+function drawSplitFlapBoard(context, options) {
+  context.fillStyle = "#15191b";
+  context.fillRect(0, 0, 1400, 760);
+  context.fillStyle = "#cfab65";
+  context.font = "800 32px Arial, sans-serif";
+  context.textAlign = "left";
+  context.fillText(`${boundedText(options.airportCode, "MMX", 6).toLocaleUpperCase()}  ·  DEPARTURES`, 58, 78);
+  context.fillStyle = "#82765f";
+  context.font = "16px Arial, sans-serif";
+  context.textAlign = "right";
+  context.fillText("ILLUSTRATIVE SPLIT-FLAP MOCKUP", 1340, 76);
+  context.fillStyle = "#272d30";
+  context.fillRect(48, 112, 1304, 590);
+  const headers = [
+    { label: "FLIGHT", x: 70, width: 200, characters: 8 },
+    { label: "DESTINATION", x: 290, width: 510, characters: 18 },
+    { label: "TIME", x: 820, width: 190, characters: 6 },
+    { label: "STATUS", x: 1030, width: 300, characters: 11 },
+  ];
+  headers.forEach(({ label, x, width }) => {
+    context.fillStyle = "#a6a296";
+    context.font = "700 16px Arial, sans-serif";
+    context.textAlign = "left";
+    context.fillText(label, x, 150);
+    context.fillStyle = "#080c0e";
+    context.fillRect(x, 162, width, 5);
+  });
+  const departures = boundedText(options.departureRows, "", 1000).split(/\r?\n/)
+    .filter(Boolean).slice(0, 7).map((row) => row.split("|").map((part) => part.trim()));
+  const rows = departures.length ? departures : [
+    ["MM 101", "SAN FRANCISCO", "09:45", "BOARDING"],
+    ["MM 204", "NEW YORK", "10:20", "ON TIME"],
+    ["MM 303", "SOMEWHERE", "11:05", "DELAYED"],
+  ];
+  rows.forEach((row, rowIndex) => {
+    const y = 192 + rowIndex * 68;
+    context.fillStyle = rowIndex % 2 ? "#202629" : "#1c2225";
+    context.fillRect(60, y - 5, 1280, 60);
+    headers.forEach((field, fieldIndex) => {
+      drawFlapField(context, row[fieldIndex] ?? "", field.x, y, field.width, field.characters);
+    });
+  });
+}
+
 function createCanvasBlob(canvas) {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
@@ -694,6 +1536,51 @@ export async function renderMemeFormat(format, options = {}, assets = {}) {
         break;
       case "blank":
         drawBlankTemplate(context, images.template, normalizeBlankTemplateAnchors(options.anchors ?? []));
+        break;
+      case "political-compass":
+        drawPoliticalCompass(context, options);
+        break;
+      case "periodic-word":
+        drawPeriodicWord(context, options.elementWord || "MiiMes");
+        break;
+      case "monster-card":
+        drawMonsterCard(context, options, images.source);
+        break;
+      case "tabletop-card":
+        drawTabletopCard(context, options);
+        break;
+      case "dating-profile":
+        drawDatingProfile(context, options, images.source);
+        break;
+      case "retro-error":
+        drawRetroError(context, options);
+        break;
+      case "game-review":
+        drawGameReview(context, options);
+        break;
+      case "contribution-graph":
+        drawContributionGraph(context, options.contributionCells);
+        break;
+      case "wiki-history":
+        drawWikiHistory(context, options);
+        break;
+      case "code-error":
+        drawCodeError(context, options);
+        break;
+      case "notification":
+        drawNotification(context, options);
+        break;
+      case "audio-wrapped":
+        drawAudioWrapped(context, options);
+        break;
+      case "speedrun-split":
+        drawSpeedrunSplit(context, options);
+        break;
+      case "property-card":
+        drawPropertyCard(context, options);
+        break;
+      case "split-flap":
+        drawSplitFlapBoard(context, options);
         break;
       default:
         throw new Error("Choose a supported meme format.");

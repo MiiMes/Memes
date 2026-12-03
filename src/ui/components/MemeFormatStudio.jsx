@@ -36,6 +36,73 @@ const INITIAL_OPTIONS = {
   signShape: "hazard",
   signText: "CAUTION",
   blankTitle: "Blank template",
+  compassTitle: "POLITICAL COMPASS",
+  compassLabel: "Your position",
+  compassX: "0",
+  compassY: "0",
+  elementWord: "MiiMes",
+  monsterName: "Meme-saur",
+  monsterLevel: "25",
+  monsterType: "Meme",
+  monsterHp: "120",
+  monsterAttack: "85",
+  monsterDefense: "72",
+  battleText: "A wild situation appeared!",
+  cardKind: "Spell",
+  cardName: "Spell or Item Name",
+  cardRarity: "Common",
+  cardLevel: "1",
+  cardRequirements: "Casting time / attunement: one action",
+  cardDescription: "Describe the curious spell, artifact, or enchanted trinket.",
+  cardEffect: "Add a memorable effect or a dubious side effect.",
+  profileName: "Your name",
+  profileAge: "27",
+  profileDistance: "Nearby · probably",
+  profileBio: "Seeking someone who also reads the whole menu.",
+  errorStyle: "95",
+  errorTitle: "System message",
+  errorMessage: "Something went wrong. Please try again after a reboot.",
+  errorCode: "Error code: 0x0000MEME",
+  errorButton: "OK",
+  gameTitle: "A game worth reviewing",
+  reviewAuthor: "Player One",
+  reviewHours: "12",
+  reviewRecommended: "yes",
+  reviewText: "A very considered opinion about this game goes here.",
+  wikiTitle: "The Very Important Page",
+  wikiEditor: "Anonymous editor",
+  wikiDate: "Today",
+  wikiEdits: "Fixed a typo in the very important section\nAdded a citation from a suspiciously confident source\nReverted an edit made by my past self",
+  codeLanguage: "JavaScript",
+  codeSnippet: "const answer = 42;\nconsole.log(answr);",
+  codeErrorLine: "2",
+  codeError: "Unexpected token. Did you mean to spell that variable correctly?",
+  notificationStyle: "ios",
+  notificationApp: "Messages",
+  notificationSender: "A very important person",
+  notificationTime: "now",
+  lockscreenTime: "9:41",
+  notificationText: "Your notification text goes here.",
+  wrappedYear: "2025",
+  wrappedArtist: "The Artist You Pretend Not to Like",
+  wrappedMinutes: "42,069",
+  wrappedTrack: "The Song You Played on Repeat",
+  wrappedGenre: "Genre: Existential Pop",
+  speedrunGame: "Game Name",
+  speedrunCategory: "Any%",
+  speedrunRunner: "Runner",
+  speedrunSplit: "Current split",
+  speedrunPb: "12:34.56",
+  speedrunCurrent: "12:39.10",
+  propertyName: "MEME STREET",
+  propertyGroup: "red",
+  propertyPrice: "$200",
+  propertyRent: "$20",
+  propertyRentOne: "$100",
+  propertyRentTwo: "$300",
+  propertyOwner: "Unclaimed",
+  airportCode: "MMX",
+  departureRows: "MM 101|SAN FRANCISCO|09:45|BOARDING\nMM 204|NEW YORK|10:20|ON TIME\nMM 303|SOMEWHERE|11:05|DELAYED",
 };
 
 const SARCASTIC_TRACK_TITLES = [
@@ -80,6 +147,7 @@ export function MemeFormatStudio({
   const [tierEntries, setTierEntries] = useState([]);
   const [alignmentItems, setAlignmentItems] = useState(Array(9).fill(""));
   const [brainRows, setBrainRows] = useState(["Basic idea", "Better idea", "Galaxy-brain idea"]);
+  const [contributionCells, setContributionCells] = useState(() => Array(52 * 7).fill(0));
   const [isGenerating, setIsGenerating] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [draggedTierEntryId, setDraggedTierEntryId] = useState("");
@@ -213,6 +281,7 @@ export function MemeFormatStudio({
         tierEntries,
         alignmentItems,
         brainRows,
+        contributionCells,
         anchors,
       };
       const renderOptions = {
@@ -472,10 +541,240 @@ export function MemeFormatStudio({
         </div>
       )}
 
+      {format === "political-compass" && (
+        <div className="meme-format-fields">
+          <FormatField label="Chart title" value={options.compassTitle} maxLength={70} onChange={(value) => updateOption("compassTitle", value)} />
+          <FormatField label="Point label" value={options.compassLabel} maxLength={60} onChange={(value) => updateOption("compassLabel", value)} />
+          <FormatField label="Economic left (−10) to right (+10)" value={options.compassX} type="number" min="-10" max="10" step="1" onChange={(value) => updateOption("compassX", value)} />
+          <FormatField label="Libertarian (−10) to authoritarian (+10)" value={options.compassY} type="number" min="-10" max="10" step="1" onChange={(value) => updateOption("compassY", value)} />
+        </div>
+      )}
+
+      {format === "periodic-word" && (
+        <div className="meme-format-fields">
+          <FormatField label="Word or name (up to 24 letters)" value={options.elementWord} maxLength={24} onChange={(value) => updateOption("elementWord", value)} />
+          <p className="meme-editor-preview-note">Uses real element symbols where possible and marked custom letter tiles for any unmatched letters.</p>
+        </div>
+      )}
+
+      {format === "monster-card" && (
+        <div className="meme-format-fields">
+          <FormatField label="Creature name" value={options.monsterName} maxLength={50} onChange={(value) => updateOption("monsterName", value)} />
+          <FormatField label="Level" value={options.monsterLevel} maxLength={3} onChange={(value) => updateOption("monsterLevel", value)} />
+          <FormatField label="Type" value={options.monsterType} maxLength={24} onChange={(value) => updateOption("monsterType", value)} />
+          <FormatField label="HP" value={options.monsterHp} maxLength={8} onChange={(value) => updateOption("monsterHp", value)} />
+          <FormatField label="Attack" value={options.monsterAttack} maxLength={8} onChange={(value) => updateOption("monsterAttack", value)} />
+          <FormatField label="Defense" value={options.monsterDefense} maxLength={8} onChange={(value) => updateOption("monsterDefense", value)} />
+          <FormatField label="Battle dialogue" value={options.battleText} maxLength={120} multiline onChange={(value) => updateOption("battleText", value)} />
+          <p className="meme-editor-preview-note">Uses the current editor image as creature art. Original fan-made layout; no game artwork is bundled.</p>
+        </div>
+      )}
+
+      {format === "tabletop-card" && (
+        <div className="meme-format-fields">
+          <label className="meme-editor-field">
+            <span>Card kind</span>
+            <select value={options.cardKind} onChange={(event) => updateOption("cardKind", event.target.value)}>
+              <option>Spell</option>
+              <option>Item</option>
+            </select>
+          </label>
+          <FormatField label="Name" value={options.cardName} maxLength={70} onChange={(value) => updateOption("cardName", value)} />
+          <FormatField label="Rarity" value={options.cardRarity} maxLength={30} onChange={(value) => updateOption("cardRarity", value)} />
+          <FormatField label="Level" value={options.cardLevel} maxLength={8} onChange={(value) => updateOption("cardLevel", value)} />
+          <FormatField label="Casting / attunement requirements" value={options.cardRequirements} maxLength={160} multiline onChange={(value) => updateOption("cardRequirements", value)} />
+          <FormatField label="Description" value={options.cardDescription} maxLength={500} multiline onChange={(value) => updateOption("cardDescription", value)} />
+          <FormatField label="Effect" value={options.cardEffect} maxLength={300} multiline onChange={(value) => updateOption("cardEffect", value)} />
+          <p className="meme-editor-preview-note">Original fantasy tabletop card styling, not an official rulebook or game asset.</p>
+        </div>
+      )}
+
+      {format === "dating-profile" && (
+        <div className="meme-format-fields">
+          <FormatField label="Name" value={options.profileName} maxLength={50} onChange={(value) => updateOption("profileName", value)} />
+          <FormatField label="Age" value={options.profileAge} maxLength={3} onChange={(value) => updateOption("profileAge", value)} />
+          <FormatField label="Distance / tagline" value={options.profileDistance} maxLength={60} onChange={(value) => updateOption("profileDistance", value)} />
+          <FormatField label="Bio" value={options.profileBio} maxLength={240} multiline onChange={(value) => updateOption("profileBio", value)} />
+          <p className="meme-editor-preview-note">Uses the current editor image as the profile photo. Generic dating-app parody, not an actual profile.</p>
+        </div>
+      )}
+
+      {format === "retro-error" && (
+        <div className="meme-format-fields">
+          <label className="meme-editor-field">
+            <span>Window style</span>
+            <select value={options.errorStyle} onChange={(event) => updateOption("errorStyle", event.target.value)}>
+              <option value="95">Windows 95-inspired</option>
+              <option value="xp">Windows XP-inspired</option>
+            </select>
+          </label>
+          <FormatField label="Dialog title" value={options.errorTitle} maxLength={60} onChange={(value) => updateOption("errorTitle", value)} />
+          <FormatField label="Error message" value={options.errorMessage} maxLength={240} multiline onChange={(value) => updateOption("errorMessage", value)} />
+          <FormatField label="Error code" value={options.errorCode} maxLength={50} onChange={(value) => updateOption("errorCode", value)} />
+          <FormatField label="Button label" value={options.errorButton} maxLength={20} onChange={(value) => updateOption("errorButton", value)} />
+          <p className="meme-editor-preview-note">A retro desktop-inspired satire mockup.</p>
+        </div>
+      )}
+
+      {format === "game-review" && (
+        <div className="meme-format-fields">
+          <FormatField label="Game title" value={options.gameTitle} maxLength={80} onChange={(value) => updateOption("gameTitle", value)} />
+          <FormatField label="Reviewer name" value={options.reviewAuthor} maxLength={60} onChange={(value) => updateOption("reviewAuthor", value)} />
+          <FormatField label="Hours played" value={options.reviewHours} maxLength={8} onChange={(value) => updateOption("reviewHours", value)} />
+          <label className="meme-editor-field">
+            <span>Verdict</span>
+            <select value={options.reviewRecommended} onChange={(event) => updateOption("reviewRecommended", event.target.value)}>
+              <option value="yes">Recommended</option>
+              <option value="no">Not recommended</option>
+            </select>
+          </label>
+          <FormatField label="Review text" value={options.reviewText} maxLength={700} multiline onChange={(value) => updateOption("reviewText", value)} />
+          <p className="meme-editor-preview-note">Parody review card; not affiliated with a game store.</p>
+        </div>
+      )}
+
+      {format === "contribution-graph" && (
+        <div className="meme-format-fields">
+          <p className="meme-editor-preview-note">Click a day to cycle its intensity from empty to full. Click Clear to start over.</p>
+          <div className="meme-contribution-painter" role="group" aria-label="Paint a 52-week contribution graph">
+            {contributionCells.map((level, index) => (
+              <button
+                key={index}
+                type="button"
+                aria-label={`Week ${Math.floor(index / 7) + 1}, day ${(index % 7) + 1}, intensity ${level}`}
+                aria-pressed={level > 0}
+                title={`Week ${Math.floor(index / 7) + 1}, day ${(index % 7) + 1}: ${level}`}
+                style={{ "--contribution-color": ["#202a33", "#0e4429", "#006d32", "#26a641", "#39d353"][level] }}
+                onClick={() => setContributionCells((current) => current.map((value, cell) => cell === index ? (value + 1) % 5 : value))}
+              />
+            ))}
+          </div>
+          <button type="button" className="meme-editor-secondary" onClick={() => setContributionCells(Array(52 * 7).fill(0))}>Clear graph</button>
+        </div>
+      )}
+
+      {format === "wiki-history" && (
+        <div className="meme-format-fields">
+          <FormatField label="Page title" value={options.wikiTitle} maxLength={90} onChange={(value) => updateOption("wikiTitle", value)} />
+          <FormatField label="Editor" value={options.wikiEditor} maxLength={60} onChange={(value) => updateOption("wikiEditor", value)} />
+          <FormatField label="Date" value={options.wikiDate} maxLength={40} onChange={(value) => updateOption("wikiDate", value)} />
+          <FormatField label="Edit summaries (one per line)" value={options.wikiEdits} maxLength={1200} multiline onChange={(value) => updateOption("wikiEdits", value)} />
+          <p className="meme-editor-preview-note">Clearly marked illustrative revision-history satire.</p>
+        </div>
+      )}
+
+      {format === "code-error" && (
+        <div className="meme-format-fields">
+          <FormatField label="Language" value={options.codeLanguage} maxLength={30} onChange={(value) => updateOption("codeLanguage", value)} />
+          <FormatField label="Code (up to 22 lines)" value={options.codeSnippet} maxLength={1100} multiline onChange={(value) => updateOption("codeSnippet", value)} />
+          <FormatField label="Highlighted line" value={options.codeErrorLine} type="number" min="1" max="22" step="1" onChange={(value) => updateOption("codeErrorLine", value)} />
+          <FormatField label="Error message" value={options.codeError} maxLength={140} onChange={(value) => updateOption("codeError", value)} />
+          <p className="meme-editor-preview-note">Generic code-editor error mockup; no editor branding or logos.</p>
+        </div>
+      )}
+
+      {format === "notification" && (
+        <div className="meme-format-fields">
+          <label className="meme-editor-field">
+            <span>Notification style</span>
+            <select value={options.notificationStyle} onChange={(event) => updateOption("notificationStyle", event.target.value)}>
+              <option value="ios">iOS-inspired</option>
+              <option value="android">Android-inspired</option>
+            </select>
+          </label>
+          <FormatField label="Lockscreen time" value={options.lockscreenTime} maxLength={8} onChange={(value) => updateOption("lockscreenTime", value)} />
+          <FormatField label="App name" value={options.notificationApp} maxLength={32} onChange={(value) => updateOption("notificationApp", value)} />
+          <FormatField label="Sender" value={options.notificationSender} maxLength={60} onChange={(value) => updateOption("notificationSender", value)} />
+          <FormatField label="Notification time" value={options.notificationTime} maxLength={30} onChange={(value) => updateOption("notificationTime", value)} />
+          <FormatField label="Message" value={options.notificationText} maxLength={240} multiline onChange={(value) => updateOption("notificationText", value)} />
+          <p className="meme-editor-preview-note">Generic mobile notification mockup; not a real alert.</p>
+        </div>
+      )}
+
+      {format === "audio-wrapped" && (
+        <div className="meme-format-fields">
+          <FormatField label="Year" value={options.wrappedYear} maxLength={4} onChange={(value) => updateOption("wrappedYear", value)} />
+          <FormatField label="Top artist" value={options.wrappedArtist} maxLength={100} onChange={(value) => updateOption("wrappedArtist", value)} />
+          <FormatField label="Minutes listened" value={options.wrappedMinutes} maxLength={12} onChange={(value) => updateOption("wrappedMinutes", value)} />
+          <FormatField label="Top track" value={options.wrappedTrack} maxLength={100} onChange={(value) => updateOption("wrappedTrack", value)} />
+          <FormatField label="Top genre / stat" value={options.wrappedGenre} maxLength={80} onChange={(value) => updateOption("wrappedGenre", value)} />
+          <p className="meme-editor-preview-note">Parody listening stats; not connected to a music service.</p>
+        </div>
+      )}
+
+      {format === "speedrun-split" && (
+        <div className="meme-format-fields">
+          <FormatField label="Game" value={options.speedrunGame} maxLength={50} onChange={(value) => updateOption("speedrunGame", value)} />
+          <FormatField label="Category" value={options.speedrunCategory} maxLength={40} onChange={(value) => updateOption("speedrunCategory", value)} />
+          <FormatField label="Runner" value={options.speedrunRunner} maxLength={40} onChange={(value) => updateOption("speedrunRunner", value)} />
+          <FormatField label="Current split" value={options.speedrunSplit} maxLength={50} onChange={(value) => updateOption("speedrunSplit", value)} />
+          <FormatField label="Personal best time (mm:ss.xx or hh:mm:ss.xx)" value={options.speedrunPb} maxLength={20} onChange={(value) => updateOption("speedrunPb", value)} />
+          <FormatField label="Current run time" value={options.speedrunCurrent} maxLength={20} onChange={(value) => updateOption("speedrunCurrent", value)} />
+          <p className="meme-editor-preview-note">Delta is calculated from the entered times when both are valid.</p>
+        </div>
+      )}
+
+      {format === "property-card" && (
+        <div className="meme-format-fields">
+          <FormatField label="Property name" value={options.propertyName} maxLength={40} onChange={(value) => updateOption("propertyName", value)} />
+          <label className="meme-editor-field">
+            <span>Color group</span>
+            <select value={options.propertyGroup} onChange={(event) => updateOption("propertyGroup", event.target.value)}>
+              <option value="brown">Brown</option>
+              <option value="lightBlue">Light blue</option>
+              <option value="pink">Pink</option>
+              <option value="orange">Orange</option>
+              <option value="red">Red</option>
+              <option value="yellow">Yellow</option>
+              <option value="green">Green</option>
+              <option value="darkBlue">Dark blue</option>
+            </select>
+          </label>
+          <FormatField label="Purchase price" value={options.propertyPrice} maxLength={20} onChange={(value) => updateOption("propertyPrice", value)} />
+          <FormatField label="Base rent" value={options.propertyRent} maxLength={20} onChange={(value) => updateOption("propertyRent", value)} />
+          <FormatField label="Rent with one upgrade" value={options.propertyRentOne} maxLength={20} onChange={(value) => updateOption("propertyRentOne", value)} />
+          <FormatField label="Rent with two upgrades" value={options.propertyRentTwo} maxLength={20} onChange={(value) => updateOption("propertyRentTwo", value)} />
+          <FormatField label="Owner" value={options.propertyOwner} maxLength={40} onChange={(value) => updateOption("propertyOwner", value)} />
+          <p className="meme-editor-preview-note">Original classic board-game property layout, not official game artwork.</p>
+        </div>
+      )}
+
+      {format === "split-flap" && (
+        <div className="meme-format-fields">
+          <FormatField label="Airport code" value={options.airportCode} maxLength={6} onChange={(value) => updateOption("airportCode", value)} />
+          <FormatField label="Departures (one per line: FLIGHT|DESTINATION|TIME|STATUS)" value={options.departureRows} maxLength={1000} multiline onChange={(value) => updateOption("departureRows", value)} />
+          <p className="meme-editor-preview-note">Mechanical-style character tiles; separate each field with a vertical bar.</p>
+        </div>
+      )}
+
       <button type="button" className="meme-editor-primary" onClick={() => void generateFormat()} disabled={isGenerating}>
         {isGenerating ? "Generating format…" : "Generate meme format"}
       </button>
       {feedback && <p className="meme-editor-copy-feedback" role="status">{feedback}</p>}
     </details>
+  );
+}
+
+function FormatField({
+  label,
+  value,
+  onChange,
+  maxLength,
+  multiline = false,
+  type = "text",
+  min,
+  max,
+  step,
+}) {
+  const fieldProps = {
+    value,
+    onChange: (event) => onChange(event.target.value),
+    ...(type === "text" ? { maxLength } : { min, max, step }),
+  };
+  return (
+    <label className="meme-editor-field">
+      <span>{label}</span>
+      {multiline ? <textarea {...fieldProps} /> : <input type={type} {...fieldProps} />}
+    </label>
   );
 }

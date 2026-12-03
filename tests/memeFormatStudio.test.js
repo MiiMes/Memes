@@ -9,6 +9,7 @@ import {
   renderNewsTickerGif,
   renderMemeFormat,
   renderRpgTypewriterGif,
+  wordToElementTiles,
 } from "../src/ui/services/memeFormatStudio.js";
 
 test("the format studio exposes every requested community layout with fixed output dimensions", () => {
@@ -24,9 +25,37 @@ test("the format studio exposes every requested community layout with fixed outp
     "music",
     "sign",
     "blank",
+    "political-compass",
+    "periodic-word",
+    "monster-card",
+    "tabletop-card",
+    "dating-profile",
+    "retro-error",
+    "game-review",
+    "contribution-graph",
+    "wiki-history",
+    "code-error",
+    "notification",
+    "audio-wrapped",
+    "speedrun-split",
+    "property-card",
+    "split-flap",
   ]);
   assert.deepEqual(getMemeFormatDimensions("alignment"), { width: 1200, height: 1200 });
+  assert.deepEqual(getMemeFormatDimensions("split-flap"), { width: 1400, height: 760 });
   assert.equal(getMemeFormatDimensions("toString"), null);
+});
+
+test("periodic word tiles use real symbols when possible and preserve unmatched letters", () => {
+  assert.deepEqual(wordToElementTiles("CaFe"), [
+    { symbol: "Ca", atomicNumber: 20, isElement: true },
+    { symbol: "Fe", atomicNumber: 26, isElement: true },
+  ]);
+  assert.deepEqual(wordToElementTiles("XyZ"), [
+    { symbol: "X", atomicNumber: null, isElement: false },
+    { symbol: "Y", atomicNumber: 39, isElement: true },
+    { symbol: "Z", atomicNumber: null, isElement: false },
+  ]);
 });
 
 test("each still-image community format renders a PNG without optional source art", async () => {

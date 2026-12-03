@@ -134,13 +134,22 @@ or sticker layer. QR-marked animated GIF exports become still PNG images.
 **Niche generators & community formats** creates fake X/Reddit/Discord/Slack
 posts, demotivational posters, editable S–F tier boards, 3×3 alignment charts,
 two-choice and expanding-brain panels, scrolling-news GIF tickers, RPG
-typewriter-dialogue GIFs, music cards, and hazard/street signs. Its blank
-template studio lets you place and size text anchors on a local image, then
-export or import a portable JSON template containing that image and its
+typewriter-dialogue GIFs, music cards, hazard/street signs, political compass
+charts, periodic-table word tiles, Pokémon-style monster stat cards,
+D&D-inspired spell/item cards, Tinder-style profile cards, retro error dialogs,
+Steam-style reviews, editable contribution graphs, Wikipedia edit-history
+mockups, VS Code-style error screens, lockscreen notifications, Spotify Wrapped
+parodies, speedrun split comparisons, Monopoly-inspired property cards, and
+split-flap departure boards. The contribution graph is painted in an accessible
+52×7 keyboard-operable grid. The periodic-table generator uses real element
+symbols when possible and labels unmatched letters as custom tiles.
+
+The blank-template studio lets you place and size text anchors on a local image,
+then export or import a portable JSON template containing that image and its
 anchors. Rendering stays local; the template image is embedded only when you
-explicitly export its JSON. Mock social posts are illustrative, not real
-platform captures; the two-choice generator uses generic original artwork
-rather than bundling copyrighted meme imagery.
+explicitly export its JSON. Platform and game-inspired generators use original
+mockup layouts, do not bundle third-party artwork or logos, and are clearly
+identified as illustrative or parody graphics.
 
 Publishing to Nostr, ActivityPub/Fediverse, Matrix, or Bluesky, IPFS pinning,
 WebTorrent swarms, and public DHT room discovery are not included in this
