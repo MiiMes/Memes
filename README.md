@@ -131,6 +131,17 @@ available in every browser. SVG output embeds the original still-image source
 and keeps text as vectors; it does not reproduce every image effect, drawing,
 or sticker layer. QR-marked animated GIF exports become still PNG images.
 
+**Niche generators & community formats** creates fake X/Reddit/Discord/Slack
+posts, demotivational posters, editable S–F tier boards, 3×3 alignment charts,
+two-choice and expanding-brain panels, scrolling-news GIF tickers, RPG
+typewriter-dialogue GIFs, music cards, and hazard/street signs. Its blank
+template studio lets you place and size text anchors on a local image, then
+export or import a portable JSON template containing that image and its
+anchors. Rendering stays local; the template image is embedded only when you
+explicitly export its JSON. Mock social posts are illustrative, not real
+platform captures; the two-choice generator uses generic original artwork
+rather than bundling copyrighted meme imagery.
+
 Publishing to Nostr, ActivityPub/Fediverse, Matrix, or Bluesky, IPFS pinning,
 WebTorrent swarms, and public DHT room discovery are not included in this
 browser-only build. Those features need externally hosted protocol services,

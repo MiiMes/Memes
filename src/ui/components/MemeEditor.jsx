@@ -9,6 +9,7 @@ import { createExportPack } from "../services/exportPack.js";
 import { deleteMemeDraft, readMemeDrafts, saveMemeDraft } from "../services/favorites.js";
 import { MEME_FONTS } from "../constants/memeFonts.js";
 import { MemeDeveloperTools } from "./MemeDeveloperTools.jsx";
+import { MemeFormatStudio } from "./MemeFormatStudio.jsx";
 import { MemeCollaboration } from "./MemeCollaboration.jsx";
 import {
   createCaptionedMedia,
@@ -3417,6 +3418,17 @@ export function MemeEditor({
           sourceUrl={sourceUrl}
           textLayers={textLayers}
           transform={transform}
+        />
+        <MemeFormatStudio
+          hasSourceImage={Boolean(mediaInfo && !mediaInfo.isVideo)}
+          getSourceBlob={getSourceBlob}
+          onOutput={(blob, label) => {
+            setOutputUrl(URL.createObjectURL(blob));
+            setOutputBlob(blob);
+            setGeneratedFavoriteItem(null);
+            setOutputActionFeedback(`${label} is ready to preview and download.`);
+            setIsPreviewOpen(true);
+          }}
         />
         <MemeCollaboration
           settings={{
