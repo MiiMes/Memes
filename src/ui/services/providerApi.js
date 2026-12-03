@@ -152,6 +152,19 @@ function mediaItems(provider, action, payload, kind) {
   return (entries ?? []).map(normalize);
 }
 
+export function applyProviderFilters(url, provider, options) {
+  if (provider === "giphy") {
+    const rating = options.giphyRating ?? "g";
+    if (rating !== "all") url.searchParams.set("rating", rating);
+    if (options.giphyRemoveLowContrast) {
+      url.searchParams.set("remove_low_contrast", "true");
+    }
+  } else if (provider === "tenor") {
+    url.searchParams.set("contentfilter", options.tenorContentFilter ?? "medium");
+  }
+  return url;
+}
+
 export function getNextPageCursor(provider, action, payload, itemCount, cursor) {
   if (action !== "search" && action !== "trending") return undefined;
   if (provider === "giphy") {
@@ -206,7 +219,7 @@ function makeRequest(provider, action, options) {
     }
     if (action === "search") url.searchParams.set("q", q);
     if (action === "search" || action === "trending") {
-      url.searchParams.set("rating", "g");
+      applyProviderFilters(url, provider, options);
       if (locale.includes("_")) url.searchParams.set("country_code", locale.split("_")[1]);
       if (action === "search") {
         const language = giphyLanguage(locale);
@@ -236,7 +249,7 @@ function makeRequest(provider, action, options) {
     if (locale.includes("_")) url.searchParams.set("country", locale.split("_")[1]);
     if (action !== "trending-searches") url.searchParams.set("limit", String(limit));
     if (cursor != null && String(cursor)) url.searchParams.set("pos", String(cursor));
-    url.searchParams.set("contentfilter", "medium");
+    applyProviderFilters(url, provider, options);
     if (action === "trending-searches") url.searchParams.set("type", "trending");
     if (action === "search") {
       url.searchParams.set("q", q);
@@ -349,6 +362,9 @@ export async function requestProviders({
   logRequest,
   cursors = {},
   limit = 30,
+  giphyRating = "g",
+  tenorContentFilter = "medium",
+  giphyRemoveLowContrast = false,
 }) {
   const entries = await Promise.all(
     providers.map(async (provider) => [
@@ -359,6 +375,9 @@ export async function requestProviders({
         locale,
         limit,
         cursor: cursors[provider],
+        giphyRating,
+        tenorContentFilter,
+        giphyRemoveLowContrast,
       }, logRequest),
     ]),
   );

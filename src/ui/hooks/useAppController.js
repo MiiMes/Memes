@@ -73,6 +73,11 @@ export function useAppController() {
   const [kind, setKindState] = useState(route.kind);
   const [locale, setLocaleState] = useState(route.locale);
   const [providers, setProviders] = useState(route.providers);
+  const [giphyRating, setGiphyRatingState] = useState(route.giphyRating);
+  const [tenorContentFilter, setTenorContentFilterState] = useState(route.tenorContentFilter);
+  const [giphyRemoveLowContrast, setGiphyRemoveLowContrastState] = useState(
+    route.giphyRemoveLowContrast,
+  );
   const [logs, setLogs] = useState([]);
   const [apiAction, setApiAction] = useState(route.apiAction);
   const [apiQuery, setApiQuery] = useState(route.apiQuery);
@@ -111,6 +116,21 @@ export function useAppController() {
     setResultsPageIndex(0);
   }
 
+  function setGiphyRating(nextRating) {
+    setGiphyRatingState(nextRating);
+    setResultsPageIndex(0);
+  }
+
+  function setTenorContentFilter(nextFilter) {
+    setTenorContentFilterState(nextFilter);
+    setResultsPageIndex(0);
+  }
+
+  function setGiphyRemoveLowContrast(nextValue) {
+    setGiphyRemoveLowContrastState(nextValue);
+    setResultsPageIndex(0);
+  }
+
   function setPaginationMode(nextMode) {
     setPaginationModeState(nextMode);
     setResultsPageIndex(0);
@@ -123,6 +143,9 @@ export function useAppController() {
     setKindState(route.kind);
     setLocaleState(route.locale);
     setProviders(route.providers);
+    setGiphyRatingState(route.giphyRating);
+    setTenorContentFilterState(route.tenorContentFilter);
+    setGiphyRemoveLowContrastState(route.giphyRemoveLowContrast);
     setResultsLayout(route.resultsLayout);
     setPaginationModeState(route.paginationMode);
     setResultsPageIndex(route.resultsPageIndex);
@@ -149,6 +172,9 @@ export function useAppController() {
       kind,
       locale,
       providers,
+      giphyRating,
+      tenorContentFilter,
+      giphyRemoveLowContrast,
       resultsLayout,
       paginationMode,
       resultsPageIndex,
@@ -164,6 +190,9 @@ export function useAppController() {
     favoritesView,
     kind,
     locale,
+    giphyRating,
+    tenorContentFilter,
+    giphyRemoveLowContrast,
     navigate,
     paginationMode,
     providers,
@@ -251,6 +280,9 @@ export function useAppController() {
     submittedQuery,
     kind,
     locale,
+    giphyRating,
+    tenorContentFilter,
+    giphyRemoveLowContrast,
     apiRunId,
     apiAction,
     apiQuery,
@@ -287,6 +319,9 @@ export function useAppController() {
         kind,
         locale,
         providers,
+        giphyRating,
+        tenorContentFilter,
+        giphyRemoveLowContrast,
         resultsLayout,
         paginationMode,
       });
@@ -295,6 +330,9 @@ export function useAppController() {
         kind,
         locale,
         providers,
+        giphyRating,
+        tenorContentFilter,
+        giphyRemoveLowContrast,
         resultsLayout,
         paginationMode,
       });
@@ -310,6 +348,9 @@ export function useAppController() {
       kind: searchKind,
       locale,
       providers: selectedProviders,
+      giphyRating,
+      tenorContentFilter,
+      giphyRemoveLowContrast,
       resultsLayout,
       paginationMode,
     });
@@ -318,6 +359,9 @@ export function useAppController() {
       kind: searchKind,
       locale,
       providers: selectedProviders,
+      giphyRating,
+      tenorContentFilter,
+      giphyRemoveLowContrast,
       resultsLayout,
       paginationMode,
     });
@@ -329,11 +373,17 @@ export function useAppController() {
     const searchKind = entry.kind || kind;
     const searchLocale = entry.locale || locale;
     const selectedProviders = Array.isArray(entry.providers) ? entry.providers : providers;
+    const searchGiphyRating = entry.giphyRating || giphyRating;
+    const searchTenorContentFilter = entry.tenorContentFilter || tenorContentFilter;
+    const searchGiphyRemoveLowContrast = entry.giphyRemoveLowContrast ?? giphyRemoveLowContrast;
     const searchLayout = entry.resultsLayout || resultsLayout;
     const searchPagination = entry.paginationMode || paginationMode;
     setKind(searchKind);
     setLocale(searchLocale);
     setProviders(selectedProviders);
+    setGiphyRating(searchGiphyRating);
+    setTenorContentFilter(searchTenorContentFilter);
+    setGiphyRemoveLowContrast(searchGiphyRemoveLowContrast);
     setResultsLayout(searchLayout);
     setPaginationMode(searchPagination);
     rememberSearch(term);
@@ -343,6 +393,9 @@ export function useAppController() {
       kind: searchKind,
       locale: searchLocale,
       providers: selectedProviders,
+      giphyRating: searchGiphyRating,
+      tenorContentFilter: searchTenorContentFilter,
+      giphyRemoveLowContrast: searchGiphyRemoveLowContrast,
       resultsLayout: searchLayout,
       paginationMode: searchPagination,
     });
@@ -351,6 +404,9 @@ export function useAppController() {
       kind: searchKind,
       locale: searchLocale,
       providers: selectedProviders,
+      giphyRating: searchGiphyRating,
+      tenorContentFilter: searchTenorContentFilter,
+      giphyRemoveLowContrast: searchGiphyRemoveLowContrast,
       resultsLayout: searchLayout,
       paginationMode: searchPagination,
     });
@@ -599,6 +655,8 @@ export function useAppController() {
 
   return {
     page, route, query, setQuery, submittedQuery, kind, setKind, locale, setLocale,
+    giphyRating, setGiphyRating, tenorContentFilter, setTenorContentFilter,
+    giphyRemoveLowContrast, setGiphyRemoveLowContrast,
     providers, logs, logRequest, mediaQuery, visibleResults, pagedResults,
     favorites, favoritesError, isFavorite, toggleFavorite,
     favoriteFonts, favoriteFontsError, toggleFavoriteFont, exportData, importData,

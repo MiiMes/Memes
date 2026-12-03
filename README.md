@@ -150,6 +150,11 @@ categories and trending-search terms have no documented locale filter, so
 those responses remain in the provider's default/global locale. For languages
 outside GIPHY's supported list, `lang` is omitted rather than sending an
 unsupported code.
+Search and trending views expose GIPHY ratings (`G`, `PG`, `PG-13`, `R`, or
+unfiltered) and the documented low-contrast exclusion option, plus Tenor's
+`high`, `medium`, `low`, and `off` content-filter levels. These settings are
+serialized into the view URL and applied only to the provider that supports
+them; KLIPY has no equivalent rating or contrast-filter parameters.
 Tenor's GIF Explore section uses a static list of its top-level category names
 and loads matching GIF previews from Tenor's categories response or a lazy
 one-result search when a category thumbnail is missing; other Explore

@@ -1,9 +1,17 @@
-import { LOCALES, MEDIA_TYPES, PROVIDERS } from "../constants/appConstants.js";
+import {
+  GIPHY_RATINGS,
+  LOCALES,
+  MEDIA_TYPES,
+  PROVIDERS,
+  TENOR_CONTENT_FILTERS,
+} from "../constants/appConstants.js";
 
 const ROUTE_PAGES = new Set(["explore", "reactions", "favorites", "history", "editor", "api"]);
 const MEDIA_KINDS = new Set(MEDIA_TYPES.map(([kind]) => kind));
 const LOCALE_CODES = new Set(LOCALES.map(([locale]) => locale));
 const API_ACTIONS = new Set(["search", "trending", "trending-searches", "categories"]);
+const GIPHY_RATING_VALUES = new Set(GIPHY_RATINGS.map(([value]) => value));
+const TENOR_CONTENT_FILTER_VALUES = new Set(TENOR_CONTENT_FILTERS.map(([value]) => value));
 
 export function readRoute(hash = globalThis.location?.hash ?? "") {
   const [path = "", query = ""] = String(hash).replace(/^#/, "").split("?", 2);
@@ -32,6 +40,11 @@ export function readRoute(hash = globalThis.location?.hash ?? "") {
     kind: MEDIA_KINDS.has(params.get("kind")) ? params.get("kind") : "gif",
     locale: LOCALE_CODES.has(params.get("locale")) ? params.get("locale") : "en_US",
     providers: selectedProviders.length || providerParam === "" ? selectedProviders : [...PROVIDERS],
+    giphyRating: GIPHY_RATING_VALUES.has(params.get("rating")) ? params.get("rating") : "g",
+    tenorContentFilter: TENOR_CONTENT_FILTER_VALUES.has(params.get("tenorFilter"))
+      ? params.get("tenorFilter")
+      : "medium",
+    giphyRemoveLowContrast: params.get("lowContrast") === "1",
     resultsLayout: params.get("layout") === "unified" ? "unified" : "providers",
     paginationMode: params.get("pagination") === "paged" ? "paged" : "infinite",
     resultsPageIndex: (page === "home" || page === "search") &&
@@ -55,6 +68,9 @@ export function buildRouteHash(page, {
   kind = "gif",
   locale = "en_US",
   providers = PROVIDERS,
+  giphyRating = "g",
+  tenorContentFilter = "medium",
+  giphyRemoveLowContrast = false,
   resultsLayout = "providers",
   paginationMode = "infinite",
   resultsPageIndex = 0,
@@ -85,6 +101,9 @@ export function buildRouteHash(page, {
   if (kind !== "gif") params.set("kind", kind);
   if (locale !== "en_US") params.set("locale", locale);
   if (providers.join(",") !== PROVIDERS.join(",")) params.set("providers", providers.join(","));
+  if (giphyRating !== "g") params.set("rating", giphyRating);
+  if (tenorContentFilter !== "medium") params.set("tenorFilter", tenorContentFilter);
+  if (giphyRemoveLowContrast) params.set("lowContrast", "1");
 
   if (page === "search") {
     if (resultsLayout !== "providers") params.set("layout", resultsLayout);
@@ -117,7 +136,15 @@ export function readPage() {
   return readRoute().page;
 }
 
-export function getLogicalRoute(action, { q, kind, locale, providers }) {
+export function getLogicalRoute(action, {
+  q,
+  kind,
+  locale,
+  providers,
+  giphyRating = "g",
+  tenorContentFilter = "medium",
+  giphyRemoveLowContrast = false,
+}) {
   const route = {
     search: "/api/media/search",
     trending: "/api/media/trending",
@@ -128,6 +155,13 @@ export function getLogicalRoute(action, { q, kind, locale, providers }) {
   if (action === "search") params.set("q", q);
   if (action === "search" || action === "trending" || action === "categories") {
     params.set("kind", kind);
+  }
+  if (action === "search" || action === "trending") {
+    if (providers.includes("giphy")) {
+      params.set("rating", giphyRating);
+      if (giphyRemoveLowContrast) params.set("lowContrast", "1");
+    }
+    if (providers.includes("tenor")) params.set("tenorFilter", tenorContentFilter);
   }
   return `GET ${route}?${params}`;
 }

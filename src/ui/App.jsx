@@ -8,7 +8,11 @@ import { ApiConsole } from "./components/ApiConsole.jsx";
 import { FavoritesSection } from "./components/FavoritesSection.jsx";
 import { HistorySection } from "./components/HistorySection.jsx";
 import { MemeEditor } from "./components/MemeEditor.jsx";
-import { MediaSwitch, ProviderFilters } from "./components/MediaComponents.jsx";
+import {
+  MediaContentFilters,
+  MediaSwitch,
+  ProviderFilters,
+} from "./components/MediaComponents.jsx";
 import { ProviderSections } from "./components/ProviderSections.jsx";
 import { ReactionSections } from "./components/ReactionSections.jsx";
 import { SimilarResults } from "./components/SimilarResults.jsx";
@@ -42,6 +46,8 @@ function MemeApp() {
   const { entries: history, error: historyError, recordHistory, clearHistory } = useHistory();
   const {
     page, route, query, setQuery, submittedQuery, kind, setKind, locale, setLocale,
+    giphyRating, setGiphyRating, tenorContentFilter, setTenorContentFilter,
+    giphyRemoveLowContrast, setGiphyRemoveLowContrast,
     providers, logs, logRequest, mediaQuery, visibleResults, pagedResults, trendingSearchTerms,
     trendingSearchErrors, visibleCategories, categoriesQuery, apiAction, setApiAction,
     apiQuery, setApiQuery, apiQueryResult, consoleRoute, consoleJson, copied,
@@ -146,6 +152,15 @@ function MemeApp() {
                 )}
                 {recentSearchError && <p className="recent-search-error" role="status">{recentSearchError}</p>}
                 <ProviderFilters providers={providers} onToggle={toggleProvider} />
+                <MediaContentFilters
+                  providers={providers}
+                  giphyRating={giphyRating}
+                  setGiphyRating={setGiphyRating}
+                  tenorContentFilter={tenorContentFilter}
+                  setTenorContentFilter={setTenorContentFilter}
+                  giphyRemoveLowContrast={giphyRemoveLowContrast}
+                  setGiphyRemoveLowContrast={setGiphyRemoveLowContrast}
+                />
               </>
             )}
           </div>

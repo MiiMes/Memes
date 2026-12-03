@@ -118,6 +118,21 @@ export const MEDIA_TYPES = [
   ["clip", "Clips"],
 ];
 
+export const GIPHY_RATINGS = [
+  ["g", "G"],
+  ["pg", "PG"],
+  ["pg-13", "PG-13"],
+  ["r", "R"],
+  ["all", "Unfiltered"],
+];
+
+export const TENOR_CONTENT_FILTERS = [
+  ["high", "High"],
+  ["medium", "Medium"],
+  ["low", "Low"],
+  ["off", "Off"],
+];
+
 export const TENOR_GIF_EXPLORE_CATEGORIES = [
   "Movies",
   "TV Shows",

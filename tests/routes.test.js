@@ -17,13 +17,16 @@ test("search routes restore their query and selected view parameters", () => {
     kind: "sticker",
     locale: "en_GB",
     providers: ["tenor", "giphy"],
+    giphyRating: "pg-13",
+    tenorContentFilter: "low",
+    giphyRemoveLowContrast: true,
     resultsLayout: "unified",
     paginationMode: "paged",
     resultsPageIndex: 0,
   });
   assert.equal(
     hash,
-    "#/search?q=cats+%26+dogs&kind=sticker&locale=en_GB&providers=tenor%2Cgiphy&layout=unified&pagination=paged",
+    "#/search?q=cats+%26+dogs&kind=sticker&locale=en_GB&providers=tenor%2Cgiphy&rating=pg-13&tenorFilter=low&lowContrast=1&layout=unified&pagination=paged",
   );
   assert.deepEqual(readRoute(hash), {
     page: "search",
@@ -32,6 +35,9 @@ test("search routes restore their query and selected view parameters", () => {
     kind: "sticker",
     locale: "en_GB",
     providers: ["tenor", "giphy"],
+    giphyRating: "pg-13",
+    tenorContentFilter: "low",
+    giphyRemoveLowContrast: true,
     resultsLayout: "unified",
     paginationMode: "paged",
     resultsPageIndex: 0,
@@ -46,13 +52,16 @@ test("search routes restore their query and selected view parameters", () => {
 });
 
 test("invalid search parameters fall back to supported defaults", () => {
-  assert.deepEqual(readRoute("#/search?q=hello&kind=invalid&locale=xx_XX&providers=invalid&layout=invalid&pagination=invalid"), {
+  assert.deepEqual(readRoute("#/search?q=hello&kind=invalid&locale=xx_XX&providers=invalid&rating=invalid&tenorFilter=invalid&lowContrast=invalid&layout=invalid&pagination=invalid"), {
     page: "search",
     query: "hello",
     draftQuery: "hello",
     kind: "gif",
     locale: "en_US",
     providers: ["giphy", "tenor", "klipy"],
+    giphyRating: "g",
+    tenorContentFilter: "medium",
+    giphyRemoveLowContrast: false,
     resultsLayout: "providers",
     paginationMode: "infinite",
     resultsPageIndex: 0,
@@ -74,6 +83,9 @@ test("an explicitly empty provider selection stays empty", () => {
     kind: "gif",
     locale: "en_US",
     providers: [],
+    giphyRating: "g",
+    tenorContentFilter: "medium",
+    giphyRemoveLowContrast: false,
     resultsLayout: "providers",
     paginationMode: "infinite",
     resultsPageIndex: 0,
@@ -96,8 +108,15 @@ test("page-specific state round-trips for splash, explore, favorites, and API ro
     ],
     [
       "explore",
-      { kind: "sticker", locale: "fr_FR", providers: ["tenor"] },
-      "#/explore?kind=sticker&locale=fr_FR&providers=tenor",
+      {
+        kind: "sticker",
+        locale: "fr_FR",
+        providers: ["tenor"],
+        giphyRating: "r",
+        tenorContentFilter: "off",
+        giphyRemoveLowContrast: true,
+      },
+      "#/explore?kind=sticker&locale=fr_FR&providers=tenor&rating=r&tenorFilter=off&lowContrast=1",
     ],
     [
       "favorites",
@@ -126,6 +145,9 @@ test("page-specific state round-trips for splash, explore, favorites, and API ro
     if (state.kind) assert.equal(route.kind, state.kind);
     if (state.locale) assert.equal(route.locale, state.locale);
     if (state.providers) assert.deepEqual(route.providers, state.providers);
+    if (state.giphyRating) assert.equal(route.giphyRating, state.giphyRating);
+    if (state.tenorContentFilter) assert.equal(route.tenorContentFilter, state.tenorContentFilter);
+    if (state.giphyRemoveLowContrast) assert.equal(route.giphyRemoveLowContrast, true);
     if (state.favoritesQuery) assert.equal(route.favoritesQuery, state.favoritesQuery);
     if (state.collectionFilter) assert.equal(route.collectionFilter, state.collectionFilter);
     if (state.tagFilter) assert.equal(route.tagFilter, state.tagFilter);

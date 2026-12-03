@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { MEDIA_TYPES, PROVIDER_NAMES, PROVIDERS } from "../constants/appConstants.js";
+import {
+  GIPHY_RATINGS,
+  MEDIA_TYPES,
+  PROVIDER_NAMES,
+  PROVIDERS,
+  TENOR_CONTENT_FILTERS,
+} from "../constants/appConstants.js";
 import { copyMediaToClipboard } from "../services/clipboard.js";
 import { useHistory } from "../hooks/useHistory.jsx";
 
@@ -30,6 +36,68 @@ export function ProviderFilters({ providers, onToggle, className = "" }) {
           {PROVIDER_NAMES[provider]}
         </label>
       ))}
+    </div>
+  );
+}
+
+export function MediaContentFilters({
+  providers,
+  giphyRating,
+  setGiphyRating,
+  tenorContentFilter,
+  setTenorContentFilter,
+  giphyRemoveLowContrast,
+  setGiphyRemoveLowContrast,
+}) {
+  const hasGiphy = providers.includes("giphy");
+  const hasTenor = providers.includes("tenor");
+  const hasKlipy = providers.includes("klipy");
+  if (!hasGiphy && !hasTenor && !hasKlipy) return null;
+
+  return (
+    <div className="media-content-filters" role="group" aria-label="Search and trending filters">
+      <span className="media-content-filters-heading">FILTER RESULTS</span>
+      {hasGiphy && (
+        <>
+          <label className="media-filter-select">
+            <span>GIPHY rating</span>
+            <select
+              aria-label="GIPHY rating"
+              value={giphyRating}
+              onChange={(event) => setGiphyRating(event.target.value)}
+            >
+              {GIPHY_RATINGS.map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
+          </label>
+          <label className="media-filter-checkbox">
+            <input
+              type="checkbox"
+              checked={giphyRemoveLowContrast}
+              onChange={(event) => setGiphyRemoveLowContrast(event.target.checked)}
+            />
+            Exclude low-contrast
+          </label>
+        </>
+      )}
+      {hasTenor && (
+        <label className="media-filter-select">
+          <span>Tenor content filter</span>
+          <select
+            aria-label="Tenor content filter"
+            value={tenorContentFilter}
+            onChange={(event) => setTenorContentFilter(event.target.value)}
+          >
+            {TENOR_CONTENT_FILTERS.map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {hasKlipy && (
+        <span className="media-filter-note">KLIPY has no equivalent rating filter.</span>
+      )}
     </div>
   );
 }
