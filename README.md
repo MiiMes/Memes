@@ -198,7 +198,9 @@ locally. The installable PWA caches the app shell and static assets after the
 first visit, keeps up to 60 previously viewed external image previews, and
 caches up to 60 provider result pages for offline replay. Previously cached
 searches and previews can be reopened offline; new provider searches and
-uncached source media still require a network connection. Local drafts and
+uncached source media still require a network connection. Failed provider
+requests without a cached result return a readable 503 response instead of a
+rejected service-worker fetch; the editor reports the provider error. Local drafts and
 generated favorites remain on-device. Offline availability depends on the
 browser retaining its service-worker and cache storage.
 

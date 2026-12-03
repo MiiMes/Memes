@@ -43,10 +43,10 @@ async function fetchRemoteImage(request) {
 }
 
 async function fetchProviderPage(request) {
-  const cache = await caches.open(PROVIDER_API_CACHE);
   const response = await fetch(request);
   if (response.ok && response.headers.get("content-type")?.includes("json")) {
     try {
+      const cache = await caches.open(PROVIDER_API_CACHE);
       await cache.put(request, response.clone());
       const keys = await cache.keys();
       if (keys.length > MAX_CACHED_PROVIDER_PAGES) {
@@ -57,6 +57,18 @@ async function fetchProviderPage(request) {
     }
   }
   return response;
+}
+
+function unavailableProviderResponse() {
+  const message = "The provider request could not be completed. Check your connection and try again.";
+  return new Response(JSON.stringify({ message, error: { message } }), {
+    status: 503,
+    headers: {
+      "Access-Control-Allow-Origin": "*",
+      "Cache-Control": "no-store",
+      "Content-Type": "application/json",
+    },
+  });
 }
 
 self.addEventListener("install", (event) => {
@@ -104,10 +116,13 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       caches.open(PROVIDER_API_CACHE)
         .then((cache) => cache.match(request))
-        .then((cached) => cached || updateResponse.then((response) => {
-          if (response) return response;
-          throw new Error("This provider search is not available offline.");
-        })),
+        .catch((cause) => {
+          console.error("Could not read cached provider search results.", cause);
+          return null;
+        })
+        .then((cached) => cached || updateResponse.then((response) =>
+          response || unavailableProviderResponse(),
+        )),
     );
     return;
   }
