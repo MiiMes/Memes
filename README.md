@@ -60,6 +60,14 @@ resize them on the canvas. Image stickers are limited to 3 MB each, 6 MB
 combined, and 12 layers. Individual pixelation, contrast boost, chromatic
 aberration, and noise-grain effects are available alongside a one-click **Deep
 fry all** preset.
+Text layers also support curved and circular paths, padded alignment boxes,
+linear or radial gradient fills, adjustable shadow direction and opacity, and
+neon glow. Image and text layers can use blend modes, opacity, and affine skew;
+this is not full four-corner perspective warping. Dragging layers snaps to
+common alignment guides. Extracted template colors can be applied as text
+swatches, and an editable watermark layer can be added. Social export presets
+include 1:1, 16:9, and 9:16 crops. A local, 30-state history drawer supports
+undo/redo with Ctrl/Cmd+Z and Ctrl/Cmd+Y.
 
 Batch variations render up to four alternate captions. Caption suggestions can
 use the browser's built-in on-device multimodal `LanguageModel` API to inspect

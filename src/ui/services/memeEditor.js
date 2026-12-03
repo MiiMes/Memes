@@ -59,7 +59,15 @@ function getCaptionLayout(context, text, position, width, height, fontSizePercen
     height * 0.22,
   ));
   const lineHeight = fontSize * Math.max(0.75, Math.min(2.5, style.lineSpacing ?? 1.08));
-  const maxWidth = width * (style.maxWidthPercent ?? 0.92);
+  const padding = style.boxEnabled
+    ? fontSize * Math.max(0, Math.min(0.3, style.paddingPercent ?? 0.06))
+    : 0;
+  const boxWidth = style.boxEnabled
+    ? width * Math.max(0.2, Math.min(0.96, style.boxWidthPercent ?? 0.8))
+    : 0;
+  const maxWidth = Math.max(1, style.boxEnabled
+    ? boxWidth - padding * 2
+    : width * (style.maxWidthPercent ?? 0.92));
   const x = (style.x ?? 0.5) * width;
   const y = style.y == null ? null : style.y * height;
 
@@ -94,15 +102,34 @@ function getCaptionLayout(context, text, position, width, height, fontSizePercen
     ? fontSize * 0.28
     : 0;
   const pillPaddingY = pillPaddingX ? fontSize * 0.12 : 0;
+  const boxHeight = style.boxEnabled
+    ? height * Math.max(0.08, Math.min(0.8, style.boxHeightPercent ?? 0.3))
+    : 0;
   const centerY = y != null
     ? y
     : position === "top"
       ? fontSize * 0.72 + lineHeight * (visibleLines.length - 1) / 2
       : height - fontSize * 0.72 - lineHeight * (visibleLines.length - 1) / 2;
   const align = style.align ?? "center";
-  const centerX = align === "left"
+  const centerX = style.boxEnabled || (style.textPath && style.textPath !== "straight")
+    ? x
+    : align === "left"
     ? x + textWidth / 2
     : align === "right" ? x - textWidth / 2 : x;
+  const centerYInBox = style.boxEnabled ? (y ?? height / 2) : centerY;
+  const curveAngle = style.textPath === "circle"
+    ? 360
+    : Math.max(25, Math.min(180, style.curveAngle ?? 110));
+  const curveRadius = style.textPath && style.textPath !== "straight"
+    ? Math.max(fontSize * 1.2, textWidth / ((curveAngle * Math.PI) / 180))
+    : 0;
+  const curveHeight = style.textPath === "circle"
+    ? curveRadius * 2 + fontSize + lineHeight * (visibleLines.length - 1)
+    : curveRadius * (1 - Math.cos((curveAngle * Math.PI) / 360)) +
+      fontSize + lineHeight * (visibleLines.length - 1);
+  const curveOffsetY = style.textPath === "arc"
+    ? curveRadius * (1 + Math.cos((curveAngle * Math.PI) / 360)) / 2
+    : 0;
 
   return {
     lines: visibleLines,
@@ -112,12 +139,83 @@ function getCaptionLayout(context, text, position, width, height, fontSizePercen
     x,
     y,
     centerX,
-    centerY,
-    width: textWidth + pillPaddingX * 2,
-    height: visibleLines.length * lineHeight + pillPaddingY * 2,
+    centerY: centerYInBox,
+    selectionCenterY: centerYInBox - curveOffsetY,
+    width: style.boxEnabled ? boxWidth : style.textPath === "circle"
+      ? curveRadius * 2 + fontSize
+      : style.textPath ? Math.max(textWidth, curveRadius * 2 * Math.sin((curveAngle * Math.PI) / 360) + fontSize)
+        : textWidth + pillPaddingX * 2,
+    height: style.boxEnabled ? boxHeight : style.textPath ? curveHeight
+      : visibleLines.length * lineHeight + pillPaddingY * 2,
+    boxWidth,
+    boxHeight,
+    padding,
+    boxEnabled: Boolean(style.boxEnabled),
+    textAnchorX: style.boxEnabled
+      ? align === "left" ? -boxWidth / 2 + padding
+        : align === "right" ? boxWidth / 2 - padding : 0
+      : 0,
+    curveRadius,
+    curveAngle,
+    textPath: style.textPath ?? "straight",
     pillPaddingX,
     pillPaddingY,
   };
+}
+
+function colorWithOpacity(color, opacity = 1) {
+  const match = /^#([0-9a-f]{6})$/i.exec(color ?? "");
+  if (!match) return color ?? "#000000";
+  const value = Number.parseInt(match[1], 16);
+  return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${Math.max(0, Math.min(1, opacity))})`;
+}
+
+function setCaptionFill(context, style, width, fontSize, lineY) {
+  if (!style.gradient || typeof context.createLinearGradient !== "function") {
+    context.fillStyle = style.color ?? "#ffffff";
+    return;
+  }
+  const gradient = style.gradientType === "radial" &&
+    typeof context.createRadialGradient === "function"
+    ? context.createRadialGradient(0, lineY, 0, 0, lineY, width / 2)
+    : context.createLinearGradient(-width / 2, lineY, width / 2, lineY);
+  gradient.addColorStop(0, style.color ?? "#ffffff");
+  gradient.addColorStop(1, style.gradientColor ?? "#ff765f");
+  context.fillStyle = gradient;
+}
+
+function drawCurvedCaptionLine(context, text, layout, style, lineY) {
+  const characters = Array.from(text);
+  const widths = characters.map((character) => context.measureText(character).width);
+  const totalWidth = widths.reduce((total, characterWidth) => total + characterWidth, 0);
+  if (!totalWidth) return;
+  const circle = layout.textPath === "circle";
+  const radius = circle
+    ? Math.max(layout.curveRadius, totalWidth / (Math.PI * 2))
+    : Math.max(layout.curveRadius, totalWidth / ((layout.curveAngle * Math.PI) / 180));
+  const span = circle ? Math.min(Math.PI * 2, totalWidth / radius) : totalWidth / radius;
+  let angle = -Math.PI / 2 - span / 2;
+  let distance = 0;
+  characters.forEach((character, index) => {
+    const advance = widths[index];
+    const characterAngle = angle + (distance + advance / 2) / radius;
+    context.save();
+    context.translate(Math.cos(characterAngle) * radius, lineY + Math.sin(characterAngle) * radius);
+    context.rotate(characterAngle + Math.PI / 2);
+    if (style.glow) {
+      context.shadowColor = colorWithOpacity(style.glowColor ?? "#ff765f", style.glowOpacity ?? 0.8);
+      context.shadowBlur = Math.max(0, Math.min(60, style.glowBlur ?? 12));
+      context.lineWidth = Math.max(context.lineWidth, context.shadowBlur / 2);
+      context.strokeStyle = style.glowColor ?? "#ff765f";
+      context.strokeText(character, 0, 0);
+      context.strokeStyle = style.strokeColor ?? "#000";
+      context.lineWidth = style.strokeWidth ?? context.lineWidth;
+    }
+    if (style.outline !== false) context.strokeText(character, 0, 0);
+    context.fillText(character, 0, 0);
+    context.restore();
+    distance += advance;
+  });
 }
 
 function drawRoundedRect(context, x, y, width, height, radius) {
@@ -149,23 +247,48 @@ export function drawCaption(context, text, position, width, height, fontSizePerc
   if (!layout) return;
   const { fontSize, lineHeight, maxWidth, x, y, lines } = layout;
   context.save();
-  context.translate(x, y ?? 0);
+  context.translate(layout.boxEnabled ? layout.centerX : x, layout.boxEnabled ? layout.centerY : y ?? 0);
   if (style.rotation) context.rotate((style.rotation * Math.PI) / 180);
+  if (style.skewX || style.skewY) {
+    context.transform(1, style.skewY ?? 0, style.skewX ?? 0, 1, 0, 0);
+  }
   context.font = `${style.fontWeight ?? 900} ${fontSize}px ${style.fontFamily ?? 'Impact, "Arial Black", sans-serif'}`;
   context.textAlign = style.align ?? "center";
   context.textBaseline = "middle";
   context.lineJoin = "round";
   context.lineWidth = style.strokeWidth ?? Math.max(2, fontSize * 0.12);
   context.strokeStyle = style.strokeColor ?? "#000";
-  context.fillStyle = style.color ?? "#fff";
+  context.globalAlpha = Math.max(0, Math.min(1, style.opacity ?? 1));
   if (style.shadow) {
-    context.shadowColor = style.shadowColor ?? "#000000";
+    context.shadowColor = colorWithOpacity(style.shadowColor ?? "#000000", style.shadowOpacity ?? 1);
     context.shadowBlur = Math.min(40, Math.max(0, style.shadowBlur ?? fontSize * 0.12));
-    context.shadowOffsetX = Math.min(40, Math.max(-40, style.shadowOffsetX ?? 2));
-    context.shadowOffsetY = Math.min(40, Math.max(-40, style.shadowOffsetY ?? 3));
+    const shadowAngle = (style.shadowAngle ?? 56) * Math.PI / 180;
+    const shadowDistance = style.shadowDistance ?? Math.hypot(style.shadowOffsetX ?? 2, style.shadowOffsetY ?? 3);
+    context.shadowOffsetX = Math.cos(shadowAngle) * Math.min(40, Math.max(0, shadowDistance));
+    context.shadowOffsetY = Math.sin(shadowAngle) * Math.min(40, Math.max(0, shadowDistance));
   }
 
-  const firstY = y != null
+  if (layout.boxEnabled) {
+    context.fillStyle = colorWithOpacity(style.boxColor ?? "#000000", style.boxOpacity ?? 0.15);
+    context.beginPath();
+    drawRoundedRect(
+      context,
+      -layout.boxWidth / 2,
+      -layout.boxHeight / 2,
+      layout.boxWidth,
+      layout.boxHeight,
+      Math.min(layout.boxHeight / 2, fontSize * (style.boxRadius ?? 0.18)),
+    );
+    context.fill();
+  }
+
+  const firstY = layout.boxEnabled
+    ? style.verticalAlign === "top"
+      ? -layout.boxHeight / 2 + layout.padding + fontSize / 2
+      : style.verticalAlign === "bottom"
+        ? layout.boxHeight / 2 - layout.padding - lineHeight * (lines.length - 1) - fontSize / 2
+        : -lineHeight * (lines.length - 1) / 2
+    : y != null
     ? -lineHeight * (lines.length - 1) / 2
     : position === "top"
       ? fontSize * 0.72
@@ -173,11 +296,12 @@ export function drawCaption(context, text, position, width, height, fontSizePerc
 
   lines.forEach((captionLine, index) => {
     const lineY = firstY + lineHeight * index;
+    const textX = layout.textAnchorX;
     if (style.captionStyle === "black-pill" || style.captionStyle === "white-pill") {
       const lineWidth = context.measureText(captionLine).width;
       const pillX = style.align === "left"
-        ? 0
-        : style.align === "right" ? -lineWidth : -lineWidth / 2;
+        ? textX
+        : style.align === "right" ? textX - lineWidth : textX - lineWidth / 2;
       const pillY = lineY - fontSize * 0.58 - layout.pillPaddingY;
       const pillWidth = lineWidth + layout.pillPaddingX * 2;
       const pillHeight = fontSize * 1.16 + layout.pillPaddingY * 2;
@@ -197,11 +321,32 @@ export function drawCaption(context, text, position, width, height, fontSizePerc
       context.fill();
     }
     const textY = lineY;
-    context.fillStyle = style.color ?? (
-      style.captionStyle === "white-pill" ? "#111111" : "#ffffff"
+    setCaptionFill(
+      context,
+      style.captionStyle === "white-pill" && !style.gradient
+        ? { ...style, color: style.color ?? "#111111" }
+        : style,
+      maxWidth,
+      fontSize,
+      textY,
     );
-    if (style.outline !== false) context.strokeText(captionLine, 0, textY, maxWidth);
-    context.fillText(captionLine, 0, textY, maxWidth);
+    if (style.glow) {
+      const outlineColor = style.strokeColor ?? "#000";
+      const outlineWidth = style.strokeWidth ?? context.lineWidth;
+      context.shadowColor = colorWithOpacity(style.glowColor ?? "#ff765f", style.glowOpacity ?? 0.8);
+      context.shadowBlur = Math.max(0, Math.min(60, style.glowBlur ?? 12));
+      context.strokeStyle = style.glowColor ?? "#ff765f";
+      context.lineWidth = Math.max(context.lineWidth, context.shadowBlur / 2);
+      if (style.textPath === "straight") context.strokeText(captionLine, textX, textY, maxWidth);
+      context.strokeStyle = outlineColor;
+      context.lineWidth = outlineWidth;
+    }
+    if (style.textPath && style.textPath !== "straight") {
+      drawCurvedCaptionLine(context, captionLine, layout, style, textY);
+    } else {
+      if (style.outline !== false) context.strokeText(captionLine, textX, textY, maxWidth);
+      context.fillText(captionLine, textX, textY, maxWidth);
+    }
   });
   context.restore();
 }
@@ -293,20 +438,27 @@ export function drawMemeOverlays(
   textLayers.forEach((layer) => {
     if (timeMs !== null && (timeMs < (layer.startMs ?? 0) || timeMs > (layer.endMs ?? Infinity))) return;
     const positionedLayer = layerAtTime(layer, timeMs);
+    context.save();
+    context.globalCompositeOperation = [
+      "source-over", "multiply", "screen", "overlay", "difference",
+    ].includes(layer.blendMode) ? layer.blendMode : "source-over";
     if (layer.kind === "image") {
       const image = getOverlayImage(layer.imageDataUrl);
-      if (!image) return;
-      const ratio = image.naturalHeight / image.naturalWidth;
-      const layerWidth = Math.min(
-        width * Math.max(0.05, Math.min(0.8, layer.widthPercent ?? 0.25)),
-        (height * 0.8) / ratio,
-      );
-      const layerHeight = layerWidth * ratio;
-      context.save();
-      context.translate((positionedLayer.x ?? 0.5) * width, (positionedLayer.y ?? 0.5) * height);
-      if (positionedLayer.rotation) context.rotate((positionedLayer.rotation * Math.PI) / 180);
-      context.drawImage(image, -layerWidth / 2, -layerHeight / 2, layerWidth, layerHeight);
-      context.restore();
+      if (image) {
+        const ratio = image.naturalHeight / image.naturalWidth;
+        const layerWidth = Math.min(
+          width * Math.max(0.05, Math.min(0.8, layer.widthPercent ?? 0.25)),
+          (height * 0.8) / ratio,
+        );
+        const layerHeight = layerWidth * ratio;
+        context.globalAlpha = Math.max(0, Math.min(1, positionedLayer.opacity ?? 1));
+        context.translate((positionedLayer.x ?? 0.5) * width, (positionedLayer.y ?? 0.5) * height);
+        if (positionedLayer.rotation) context.rotate((positionedLayer.rotation * Math.PI) / 180);
+        if (positionedLayer.skewX || positionedLayer.skewY) {
+          context.transform(1, positionedLayer.skewY ?? 0, positionedLayer.skewX ?? 0, 1, 0, 0);
+        }
+        context.drawImage(image, -layerWidth / 2, -layerHeight / 2, layerWidth, layerHeight);
+      }
     } else {
       drawCaption(
         context,
@@ -318,6 +470,7 @@ export function drawMemeOverlays(
         positionedLayer,
       );
     }
+    context.restore();
   });
 
   strokes.forEach((stroke) => {
@@ -337,6 +490,25 @@ export function drawMemeOverlays(
     context.stroke();
     context.restore();
   });
+
+  const { vertical: verticalGuide, horizontal: horizontalGuide } = options.snapGuides ?? {};
+  if (verticalGuide != null || horizontalGuide != null) {
+    context.save();
+    context.strokeStyle = "#52d7ff";
+    context.lineWidth = Math.max(1, width * 0.002);
+    context.setLineDash([Math.max(4, width * 0.01), Math.max(3, width * 0.008)]);
+    context.beginPath();
+    if (verticalGuide != null) {
+      context.moveTo(verticalGuide * width, 0);
+      context.lineTo(verticalGuide * width, height);
+    }
+    if (horizontalGuide != null) {
+      context.moveTo(0, horizontalGuide * height);
+      context.lineTo(width, horizontalGuide * height);
+    }
+    context.stroke();
+    context.restore();
+  }
 
   const selectedLayer = textLayers.find((layer) => layer.id === options.selectedLayerId);
   if (selectedLayer) {
@@ -377,7 +549,7 @@ export function getMemeLayerBounds(context, layer, width, height, fontSizePercen
   return layout
     ? {
         centerX: layout.centerX,
-        centerY: layout.centerY,
+        centerY: layout.selectionCenterY,
         width: layout.width,
         height: layout.height,
         rotation: layer.rotation ?? 0,

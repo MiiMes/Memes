@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   applyPixelEffectsToData,
   drawCaption,
+  getMemeLayerBounds,
   getMemeLayerPointerTarget,
 } from "../src/ui/services/memeEditor.js";
 
@@ -24,6 +25,36 @@ function createTextContext() {
       linePositions.push(y);
     },
   };
+}
+
+function createAdvancedTextContext() {
+  const context = {
+    fills: [],
+    strokes: [],
+    boxes: [],
+    save() {},
+    restore() {},
+    translate() {},
+    rotate() {},
+    measureText(text) {
+      return { width: text.length * 12 };
+    },
+    strokeText(text) {
+      this.strokes.push({ text, color: this.strokeStyle });
+    },
+    fill() {},
+    fillText(text) {
+      this.fills.push({ text, fill: this.fillStyle });
+    },
+    beginPath() {},
+    roundRect(...args) {
+      this.boxes.push(args);
+    },
+    createLinearGradient() {
+      return { addColorStop() {} };
+    },
+  };
+  return context;
 }
 
 test("caption line spacing changes the distance between rendered lines", () => {
@@ -50,6 +81,63 @@ test("caption line spacing changes the distance between rendered lines", () => {
     Math.abs(spacedContext.linePositions[2] - spacedContext.linePositions[0]),
     Math.abs(defaultContext.linePositions[2] - defaultContext.linePositions[0]) * 2,
   );
+});
+
+test("curved captions retain their configured outline color when glow is enabled", () => {
+  const context = createAdvancedTextContext();
+  drawCaption(context, "arc", "custom", 200, 120, 10, {
+    x: 0.5,
+    y: 0.5,
+    uppercase: false,
+    textPath: "arc",
+    curveAngle: 100,
+    glow: true,
+    glowColor: "#ff0000",
+    strokeColor: "#000000",
+    outline: true,
+  });
+
+  assert.deepEqual(context.strokes.map(({ color }) => color), [
+    "#ff0000", "#000000",
+    "#ff0000", "#000000",
+    "#ff0000", "#000000",
+  ]);
+  assert.deepEqual(context.fills.map(({ text }) => text), ["a", "r", "c"]);
+});
+
+test("padded text boxes use the configured bounds and gradient fill", () => {
+  const context = createAdvancedTextContext();
+  drawCaption(context, "boxed", "custom", 100, 100, 10, {
+    x: 0.5,
+    y: 0.5,
+    uppercase: false,
+    boxEnabled: true,
+    boxWidthPercent: 0.8,
+    boxHeightPercent: 0.4,
+    gradient: true,
+    gradientType: "linear",
+  });
+
+  assert.equal(context.boxes.length, 1);
+  assert.equal(context.boxes[0][2], 80);
+  assert.equal(context.boxes[0][3], 40);
+  assert.equal(typeof context.fills[0].fill, "object");
+});
+
+test("curved caption selection bounds follow the rendered arc", () => {
+  const bounds = getMemeLayerBounds(createAdvancedTextContext(), {
+    id: "arc",
+    kind: "text",
+    text: "curved",
+    position: "custom",
+    x: 0.5,
+    y: 0.5,
+    textPath: "arc",
+    curveAngle: 110,
+  }, 200, 120, 10);
+
+  assert.ok(bounds.centerY < 60);
+  assert.ok(bounds.height > 12);
 });
 
 test("selected layer controls expose move, rotate, resize, and outside targets", () => {

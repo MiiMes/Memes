@@ -112,3 +112,49 @@ test("compressed share links preserve image sticker layers when they fit", () =>
   assert.equal(opened.error, "");
   assert.equal(opened.settings.textLayers[0].imageDataUrl, imageDataUrl);
 });
+
+test("compressed share links preserve advanced text layer styling", () => {
+  const layer = {
+    id: "styled-caption",
+    label: "Caption",
+    text: "A colorful curved caption",
+    position: "custom",
+    textPath: "arc",
+    curveAngle: 145,
+    boxEnabled: true,
+    boxWidthPercent: 0.72,
+    boxHeightPercent: 0.4,
+    paddingPercent: 0.12,
+    verticalAlign: "bottom",
+    gradient: true,
+    gradientColor: "#22aa55",
+    gradientType: "radial",
+    glow: true,
+    glowColor: "#ff765f",
+    glowBlur: 24,
+    shadowAngle: 120,
+    shadowOpacity: 0.65,
+    skewX: 0.2,
+    skewY: -0.1,
+    opacity: 0.8,
+    blendMode: "screen",
+    isWatermark: true,
+  };
+  const url = createMemeShareUrl({
+    sourceUrl: "https://media.example.test/source.gif",
+    title: "Styled edit",
+    settings: { ...settings, textLayers: [layer] },
+  }, "https://miimes.example.test/Memes/");
+  const opened = readMemeShareFromHash(new URL(url).hash);
+  const restored = opened.settings.textLayers[0];
+
+  assert.equal(opened.error, "");
+  for (const key of [
+    "textPath", "curveAngle", "boxEnabled", "boxWidthPercent", "boxHeightPercent",
+    "paddingPercent", "verticalAlign", "gradient", "gradientColor", "gradientType",
+    "glow", "glowColor", "glowBlur", "shadowAngle", "shadowOpacity",
+    "skewX", "skewY", "opacity", "blendMode", "isWatermark",
+  ]) {
+    assert.equal(restored[key], layer[key], `expected ${key} to round-trip`);
+  }
+});

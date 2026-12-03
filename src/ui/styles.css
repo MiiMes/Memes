@@ -244,6 +244,14 @@ h1, h2, h3, p { margin-top: 0; }
 .meme-editor-layer-list .selected { border-color: var(--coral); color: #272628; background: #fff1ed; }
 .meme-editor-layer-item { display: flex; gap: 3px; }
 .meme-editor-layer-item button:last-child { padding: 4px 8px; }
+.meme-editor-history-tools { display: flex; flex-basis: 100%; gap: 6px; }
+.meme-editor-history-tools button, .meme-editor-history-drawer button { min-height: 31px; padding: 6px 9px; border: 1px solid #e4e3e1; border-radius: 5px; color: #555357; background: #fff; font-size: 10px; }
+.meme-editor-history-drawer { display: grid; max-height: 190px; overflow: auto; gap: 5px; padding: 9px; border: 1px solid #e4e3e1; border-radius: 6px; background: #faf9f8; }
+.meme-editor-history-drawer button { text-align: left; }
+.meme-editor-history-drawer button.selected { border-color: var(--coral); background: #fff1ed; }
+.meme-editor-palette { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.meme-editor-palette button { width: 30px; height: 30px; border: 1px solid #aaa; border-radius: 50%; }
+.meme-editor-palette-tools { display: grid; gap: 7px; }
 .meme-editor-style-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .meme-editor-style-row input[type="color"], .meme-editor-draw-tools input[type="color"] { width: 100%; min-height: 37px; padding: 3px; border: 1px solid #e2e0de; border-radius: 5px; background: white; }
 .meme-editor-sticker-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; color: #555357; font-size: 11px; }

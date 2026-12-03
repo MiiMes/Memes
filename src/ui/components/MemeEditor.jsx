@@ -30,6 +30,9 @@ const EXPORT_PRESETS = {
   landscape: { width: 640, height: 480, label: "Landscape · 4:3" },
   portrait: { width: 480, height: 600, label: "Portrait · 4:5" },
   story: { width: 540, height: 960, label: "Story · 9:16" },
+  communitySquare: { width: 1080, height: 1080, label: "Reddit / Discord · 1:1" },
+  xLandscape: { width: 1200, height: 675, label: "Twitter / X · 16:9" },
+  socialStory: { width: 675, height: 1200, label: "Instagram / TikTok · 9:16" },
 };
 const DEFAULT_IMAGE_EFFECTS = {
   pixelate: false,
@@ -175,6 +178,12 @@ export function MemeEditor({
   const [shareLink, setShareLink] = useState("");
   const [shareLinkFeedback, setShareLinkFeedback] = useState("");
   const [fontFeedback, setFontFeedback] = useState("");
+  const [snapGuides, setSnapGuides] = useState({ vertical: null, horizontal: null });
+  const [historyEntries, setHistoryEntries] = useState([]);
+  const [historyIndex, setHistoryIndex] = useState(-1);
+  const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
+  const [paletteColors, setPaletteColors] = useState([]);
+  const [paletteFeedback, setPaletteFeedback] = useState("");
   const projectFileRef = useRef(null);
   const autoDraftIdRef = useRef(initialDraft?.id ?? null);
   const autoSaveSequenceRef = useRef(0);
@@ -198,6 +207,10 @@ export function MemeEditor({
   const captionCanvasRef = useRef(null);
   const pointerActionRef = useRef(null);
   const copyShortcutRef = useRef(null);
+  const historyRestoreRef = useRef(false);
+  const historyEntriesRef = useRef([]);
+  const historyIndexRef = useRef(-1);
+  const historyActionsRef = useRef(null);
   const sourceUrl = uploadedUrl || item?.imageUrl || "";
   const selectedText = textLayers.find((layer) => layer.id === selectedTextId);
   const outputDimensions = EXPORT_PRESETS[outputPreset];
@@ -242,6 +255,120 @@ export function MemeEditor({
     };
   }
 
+  function createHistorySnapshot() {
+    return {
+      textLayers,
+      selectedTextId,
+      strokes,
+      fontSizePercent,
+      transform,
+      effects: imageEffects,
+      timeline,
+      outputPreset,
+      gifColorCount,
+      gifDithering,
+      imageOutputFormat,
+      imageOutputQuality,
+      videoOutputFormat,
+      createdAt: Date.now(),
+    };
+  }
+
+  function resetEditorHistory() {
+    historyRestoreRef.current = true;
+    historyEntriesRef.current = [];
+    historyIndexRef.current = -1;
+    setHistoryEntries([]);
+    setHistoryIndex(-1);
+  }
+
+  function restoreHistoryEntry(index) {
+    const snapshot = historyEntriesRef.current[index];
+    if (!snapshot) return;
+    historyRestoreRef.current = true;
+    historyIndexRef.current = index;
+    setHistoryIndex(index);
+    setTextLayers(snapshot.textLayers);
+    setSelectedTextId(snapshot.selectedTextId);
+    setStrokes(snapshot.strokes);
+    setFontSizePercent(snapshot.fontSizePercent);
+    setTransform(snapshot.transform);
+    setImageEffects(snapshot.effects);
+    setTimeline(snapshot.timeline);
+    setOutputPreset(snapshot.outputPreset);
+    setGifColorCount(snapshot.gifColorCount);
+    setGifDithering(snapshot.gifDithering);
+    setImageOutputFormat(snapshot.imageOutputFormat);
+    setImageOutputQuality(snapshot.imageOutputQuality);
+    setVideoOutputFormat(snapshot.videoOutputFormat);
+    invalidateOutput();
+  }
+
+  function undoEditorState() {
+    if (historyIndexRef.current > 0) restoreHistoryEntry(historyIndexRef.current - 1);
+  }
+
+  function redoEditorState() {
+    if (historyIndexRef.current < historyEntriesRef.current.length - 1) {
+      restoreHistoryEntry(historyIndexRef.current + 1);
+    }
+  }
+
+  useEffect(() => {
+    const timeout = globalThis.setTimeout(() => {
+      const snapshot = createHistorySnapshot();
+      if (historyRestoreRef.current) {
+        historyRestoreRef.current = false;
+        if (!historyEntriesRef.current.length) {
+          historyEntriesRef.current = [snapshot];
+          historyIndexRef.current = 0;
+          setHistoryEntries([snapshot]);
+          setHistoryIndex(0);
+        }
+        return;
+      }
+      const current = historyEntriesRef.current[historyIndexRef.current];
+      if (current &&
+        current.textLayers === snapshot.textLayers &&
+        current.selectedTextId === snapshot.selectedTextId &&
+        current.strokes === snapshot.strokes &&
+        current.fontSizePercent === snapshot.fontSizePercent &&
+        current.transform === snapshot.transform &&
+        current.effects === snapshot.effects &&
+        current.timeline === snapshot.timeline &&
+        current.outputPreset === snapshot.outputPreset &&
+        current.gifColorCount === snapshot.gifColorCount &&
+        current.gifDithering === snapshot.gifDithering &&
+        current.imageOutputFormat === snapshot.imageOutputFormat &&
+        current.imageOutputQuality === snapshot.imageOutputQuality &&
+        current.videoOutputFormat === snapshot.videoOutputFormat) return;
+      const next = [
+        ...historyEntriesRef.current.slice(0, historyIndexRef.current + 1),
+        snapshot,
+      ].slice(-30);
+      historyEntriesRef.current = next;
+      historyIndexRef.current = next.length - 1;
+      setHistoryEntries(next);
+      setHistoryIndex(next.length - 1);
+    }, 250);
+    return () => globalThis.clearTimeout(timeout);
+  }, [
+    textLayers,
+    selectedTextId,
+    strokes,
+    fontSizePercent,
+    transform,
+    imageEffects,
+    timeline,
+    outputPreset,
+    gifColorCount,
+    gifDithering,
+    imageOutputFormat,
+    imageOutputQuality,
+    videoOutputFormat,
+    sourceUrl,
+  ]);
+
   useEffect(() => {
     let active = true;
     readMemeDrafts().then((savedDrafts) => {
@@ -278,6 +405,7 @@ export function MemeEditor({
 
   useEffect(() => {
     if (!initialSettings) return;
+    resetEditorHistory();
     setTextLayers(initialSettings.textLayers);
     setSelectedTextId(initialSettings.textLayers[0]?.id ?? "top");
     setStrokes(initialSettings.strokes);
@@ -380,17 +508,24 @@ export function MemeEditor({
   }, [selectedDurationMs]);
 
   useEffect(() => {
-    function handleCopyShortcut(event) {
-      if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.shiftKey ||
-        event.key.toLowerCase() !== "c") return;
+    function handleEditorShortcut(event) {
+      if ((!event.metaKey && !event.ctrlKey) || event.altKey) return;
       if (event.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
-      if (!copyShortcutRef.current) return;
+      const key = event.key.toLowerCase();
+      if (key === "z" || (key === "y" && event.ctrlKey)) {
+        event.preventDefault();
+        if (key === "z" && event.shiftKey) historyActionsRef.current?.redo();
+        else if (key === "z") historyActionsRef.current?.undo();
+        else historyActionsRef.current?.redo();
+        return;
+      }
+      if (key !== "c" || event.shiftKey || !copyShortcutRef.current) return;
       event.preventDefault();
       void copyShortcutRef.current();
     }
 
-    globalThis.addEventListener("keydown", handleCopyShortcut);
-    return () => globalThis.removeEventListener("keydown", handleCopyShortcut);
+    globalThis.addEventListener("keydown", handleEditorShortcut);
+    return () => globalThis.removeEventListener("keydown", handleEditorShortcut);
   }, []);
 
   useEffect(() => {
@@ -487,7 +622,7 @@ export function MemeEditor({
         mediaInfo?.isVideo
           ? Math.max(0, media.currentTime * 1000 - timeline.startMs)
           : previewTimeMs,
-        { selectedLayerId: selectedTextId },
+        { selectedLayerId: selectedTextId, snapGuides },
       );
       if (mediaInfo?.isVideo && !media.paused && !animationFrameId) {
         animationFrameId = globalThis.requestAnimationFrame(() => {
@@ -530,6 +665,7 @@ export function MemeEditor({
     overlayImageVersion,
     previewTimeMs,
     selectedTextId,
+    snapGuides,
     sourceUrl,
     strokes,
     textLayers,
@@ -696,6 +832,83 @@ export function MemeEditor({
     invalidateOutput();
   }
 
+  function addWatermark() {
+    const existing = textLayers.find((layer) => layer.isWatermark);
+    if (existing) {
+      setSelectedTextId(existing.id);
+      return;
+    }
+    const id = createGeneratedFavoriteId();
+    setTextLayers((current) => [...current, {
+      id,
+      label: "Watermark",
+      text: "@yourhandle",
+      kind: "text",
+      isWatermark: true,
+      position: "custom",
+      x: 0.96,
+      y: 0.95,
+      align: "right",
+      fontFamily: "Arial, sans-serif",
+      fontWeight: 700,
+      fontSizePercent: 4,
+      color: "#ffffff",
+      opacity: 0.72,
+      uppercase: false,
+      outline: false,
+      shadow: true,
+      shadowColor: "#000000",
+      shadowBlur: 4,
+      shadowOpacity: 0.8,
+      shadowAngle: 55,
+      shadowDistance: 2,
+    }]);
+    setSelectedTextId(id);
+    invalidateOutput();
+  }
+
+  async function extractPalette() {
+    setPaletteFeedback("Scanning the template colors…");
+    let objectUrl;
+    try {
+      const sourceBlob = await getSourceBlob();
+      objectUrl = URL.createObjectURL(sourceBlob);
+      const image = new globalThis.Image();
+      image.src = objectUrl;
+      if (typeof image.decode === "function") await image.decode();
+      else await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = () => reject(new Error("The template image could not be decoded."));
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = 48;
+      canvas.height = 48;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      if (!context) throw new Error("This browser could not sample the template colors.");
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      const counts = new Map();
+      for (let index = 0; index < pixels.length; index += 4) {
+        if (pixels[index + 3] < 180) continue;
+        const channels = [pixels[index], pixels[index + 1], pixels[index + 2]]
+          .map((channel) => Math.min(255, Math.round(channel / 32) * 32));
+        const color = `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+        counts.set(color, (counts.get(color) ?? 0) + 1);
+      }
+      const colors = [...counts.entries()]
+        .sort((left, right) => right[1] - left[1])
+        .slice(0, 6)
+        .map(([color]) => color);
+      if (!colors.length) throw new Error("No opaque template colors could be sampled.");
+      setPaletteColors(colors);
+      setPaletteFeedback("Choose a swatch to apply it to the selected text layer.");
+    } catch (cause) {
+      setPaletteFeedback(`Color palette extraction failed. ${cause instanceof Error ? cause.message : String(cause)}`);
+    } finally {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    }
+  }
+
   async function addImageLayer(file) {
     if (!file) return;
     setOverlayFeedback("");
@@ -771,6 +984,7 @@ export function MemeEditor({
     if (event.target === previewImageRef.current && mediaInfo?.isVideo) return;
     const point = imagePoint(event);
     if (!point) return;
+    setSnapGuides({ vertical: null, horizontal: null });
     event.currentTarget.setPointerCapture(event.pointerId);
     if (isDrawing) {
       const stroke = {
@@ -853,6 +1067,22 @@ export function MemeEditor({
       ));
       return;
     }
+    if (action.kind === "move") {
+      const rawX = Math.max(0, Math.min(1, point.x - action.offsetX));
+      const rawY = Math.max(0, Math.min(1, point.y - action.offsetY));
+      const snapTargets = [0.08, 0.5, 0.92];
+      const snappedX = snapTargets.find((target) => Math.abs(rawX - target) < 0.018);
+      const snappedY = snapTargets.find((target) => Math.abs(rawY - target) < 0.018);
+      const x = snappedX ?? rawX;
+      const y = snappedY ?? rawY;
+      setSnapGuides({ vertical: snappedX ?? null, horizontal: snappedY ?? null });
+      setTextLayers((current) => current.map((layer) =>
+        layer.id === action.id ? { ...layer, position: "custom", x, y } : layer,
+      ));
+      invalidateOutput();
+      return;
+    }
+    setSnapGuides({ vertical: null, horizontal: null });
     setTextLayers((current) => current.map((layer) => {
       if (layer.id !== action.id) return layer;
       if (action.kind === "rotate") {
@@ -870,18 +1100,14 @@ export function MemeEditor({
           ? { ...layer, widthPercent: Math.max(0.05, Math.min(0.8, size)) }
           : { ...layer, fontSizePercent: Math.max(5, Math.min(24, size)) };
       }
-      return {
-        ...layer,
-        position: "custom",
-        x: Math.max(0, Math.min(1, point.x - action.offsetX)),
-        y: Math.max(0, Math.min(1, point.y - action.offsetY)),
-      };
+      return layer;
     }));
     invalidateOutput();
   }
 
   function endPreviewPointer() {
     pointerActionRef.current = null;
+    setSnapGuides({ vertical: null, horizontal: null });
   }
 
   function useUploadedFile(file) {
@@ -900,6 +1126,7 @@ export function MemeEditor({
     }
 
     autoDraftIdRef.current = null;
+    resetEditorHistory();
     draftSourceUrlRef.current = "";
     draftTitleRef.current = file.name || item?.title || "Untitled meme";
     setUploadedBlob(file);
@@ -983,6 +1210,7 @@ export function MemeEditor({
       const project = await readMemeProject(file);
       const { settings } = project;
       autoDraftIdRef.current = null;
+      resetEditorHistory();
       draftSourceUrlRef.current = "";
       draftTitleRef.current = project.sourceName || file.name || "Untitled meme";
       setUploadedBlob(project.sourceBlob);
@@ -1232,6 +1460,7 @@ export function MemeEditor({
 
   function loadDraft(draft) {
     autoDraftIdRef.current = draft.id;
+    resetEditorHistory();
     draftTitleRef.current = draft.title;
     draftSourceUrlRef.current = draft.sourceUrl || "";
     setUploadedBlob(draft.sourceBlob);
@@ -1472,6 +1701,10 @@ export function MemeEditor({
   }
 
   copyShortcutRef.current = copyCurrentMeme;
+  historyActionsRef.current = {
+    undo: undoEditorState,
+    redo: redoEditorState,
+  };
 
   function downloadMeme() {
     if (!outputBlob) return;
@@ -2019,12 +2252,50 @@ export function MemeEditor({
           <button type="button" onClick={() => addTextLayer()}>
             + Add text
           </button>
+          <button type="button" onClick={addWatermark}>
+            + Add watermark
+          </button>
+          <div className="meme-editor-history-tools">
+            <button type="button" onClick={undoEditorState} disabled={historyIndex <= 0}>
+              Undo
+            </button>
+            <button
+              type="button"
+              onClick={redoEditorState}
+              disabled={historyIndex < 0 || historyIndex >= historyEntries.length - 1}
+            >
+              Redo
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryDrawerOpen((open) => !open)}
+              aria-expanded={historyDrawerOpen}
+            >
+              {historyDrawerOpen ? "Hide history" : `History (${historyEntries.length})`}
+            </button>
+          </div>
         </div>
+        {historyDrawerOpen && (
+          <div className="meme-editor-history-drawer" role="group" aria-label="Undo history timeline">
+            <strong>Recent edit states</strong>
+            {historyEntries.map((entry, index) => (
+              <button
+                type="button"
+                key={`${entry.createdAt}-${index}`}
+                className={index === historyIndex ? "selected" : ""}
+                aria-current={index === historyIndex ? "step" : undefined}
+                onClick={() => restoreHistoryEntry(index)}
+              >
+                Edit {index + 1} · {new Date(entry.createdAt).toLocaleTimeString()}
+              </button>
+            ))}
+          </div>
+        )}
         {selectedText && (
           <>
             {selectedText.kind !== "image" && (
               <label className="meme-editor-field">
-                <span>{selectedText.label}</span>
+                <span>{selectedText.isWatermark ? "Watermark text" : selectedText.label}</span>
                 <textarea
                   value={selectedText.text}
                   onChange={(event) => updateTextLayer(selectedText.id, { text: event.target.value })}
@@ -2105,6 +2376,28 @@ export function MemeEditor({
                 />
               </label>
             </div>}
+            {selectedText.kind === "text" && (
+              <div className="meme-editor-palette-tools">
+                <button className="meme-editor-secondary" type="button" onClick={extractPalette}>
+                  Extract template palette
+                </button>
+                {paletteFeedback && <small role="status">{paletteFeedback}</small>}
+                {paletteColors.length > 0 && (
+                  <div className="meme-editor-palette" aria-label="Template color palette">
+                    {paletteColors.map((color) => (
+                      <button
+                        key={color}
+                        type="button"
+                        aria-label={`Use text color ${color}`}
+                        title={color}
+                        style={{ backgroundColor: color }}
+                        onClick={() => updateTextLayer(selectedText.id, { color })}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             {selectedText.kind !== "image" && <label className="meme-editor-field">
               <span>Alignment</span>
               <select
@@ -2113,7 +2406,9 @@ export function MemeEditor({
                   const align = event.target.value;
                   updateTextLayer(selectedText.id, {
                     align,
-                    x: align === "left" ? 0.08 : align === "right" ? 0.92 : 0.5,
+                    ...(!selectedText.boxEnabled
+                      ? { x: align === "left" ? 0.08 : align === "right" ? 0.92 : 0.5 }
+                      : {}),
                   });
                 }}
                 disabled={isExporting}
@@ -2123,6 +2418,224 @@ export function MemeEditor({
                 <option value="right">Right</option>
               </select>
             </label>}
+            <label className="meme-editor-field">
+              <span>Layer blend mode</span>
+              <select
+                value={selectedText.blendMode ?? "source-over"}
+                onChange={(event) => updateTextLayer(selectedText.id, { blendMode: event.target.value })}
+              >
+                <option value="source-over">Normal</option>
+                <option value="multiply">Multiply</option>
+                <option value="screen">Screen</option>
+                <option value="overlay">Overlay</option>
+                <option value="difference">Difference</option>
+              </select>
+            </label>
+            <label className="meme-editor-field">
+              <span>Layer opacity · {Math.round((selectedText.opacity ?? 1) * 100)}%</span>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={selectedText.opacity ?? 1}
+                onChange={(event) => updateTextLayer(selectedText.id, { opacity: Number(event.target.value) })}
+              />
+            </label>
+            <div className="meme-editor-style-row">
+              <label className="meme-editor-field">
+                <span>Horizontal skew</span>
+                <input
+                  type="range"
+                  min="-0.5"
+                  max="0.5"
+                  step="0.02"
+                  value={selectedText.skewX ?? 0}
+                  onChange={(event) => updateTextLayer(selectedText.id, { skewX: Number(event.target.value) })}
+                />
+              </label>
+              <label className="meme-editor-field">
+                <span>Vertical skew</span>
+                <input
+                  type="range"
+                  min="-0.5"
+                  max="0.5"
+                  step="0.02"
+                  value={selectedText.skewY ?? 0}
+                  onChange={(event) => updateTextLayer(selectedText.id, { skewY: Number(event.target.value) })}
+                />
+              </label>
+            </div>
+            {selectedText.kind === "text" && (
+              <>
+                <label className="meme-editor-field">
+                  <span>Text path</span>
+                  <select
+                    value={selectedText.textPath ?? "straight"}
+                    onChange={(event) => updateTextLayer(selectedText.id, { textPath: event.target.value })}
+                  >
+                    <option value="straight">Straight</option>
+                    <option value="arc">Arc</option>
+                    <option value="circle">Circle</option>
+                  </select>
+                </label>
+                {selectedText.textPath === "arc" && (
+                  <label className="meme-editor-field">
+                    <span>Arc span · {selectedText.curveAngle ?? 110}°</span>
+                    <input
+                      type="range"
+                      min="25"
+                      max="180"
+                      step="5"
+                      value={selectedText.curveAngle ?? 110}
+                      onChange={(event) => updateTextLayer(selectedText.id, { curveAngle: Number(event.target.value) })}
+                    />
+                  </label>
+                )}
+                <label className="meme-editor-draw-toggle">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(selectedText.boxEnabled)}
+                    onChange={(event) => updateTextLayer(selectedText.id, { boxEnabled: event.target.checked })}
+                  />
+                  Use padded text box
+                </label>
+                {selectedText.boxEnabled && (
+                  <>
+                    <div className="meme-editor-style-row">
+                      <label className="meme-editor-field">
+                        <span>Box width · {Math.round((selectedText.boxWidthPercent ?? 0.8) * 100)}%</span>
+                        <input
+                          type="range"
+                          min="20"
+                          max="96"
+                          value={Math.round((selectedText.boxWidthPercent ?? 0.8) * 100)}
+                          onChange={(event) => updateTextLayer(selectedText.id, {
+                            boxWidthPercent: Number(event.target.value) / 100,
+                          })}
+                        />
+                      </label>
+                      <label className="meme-editor-field">
+                        <span>Box height · {Math.round((selectedText.boxHeightPercent ?? 0.3) * 100)}%</span>
+                        <input
+                          type="range"
+                          min="8"
+                          max="80"
+                          value={Math.round((selectedText.boxHeightPercent ?? 0.3) * 100)}
+                          onChange={(event) => updateTextLayer(selectedText.id, {
+                            boxHeightPercent: Number(event.target.value) / 100,
+                          })}
+                        />
+                      </label>
+                    </div>
+                    <label className="meme-editor-field">
+                      <span>Inner padding · {Math.round((selectedText.paddingPercent ?? 0.06) * 100)}%</span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="30"
+                        value={Math.round((selectedText.paddingPercent ?? 0.06) * 100)}
+                        onChange={(event) => updateTextLayer(selectedText.id, {
+                          paddingPercent: Number(event.target.value) / 100,
+                        })}
+                      />
+                    </label>
+                    <label className="meme-editor-field">
+                      <span>Vertical alignment</span>
+                      <select
+                        value={selectedText.verticalAlign ?? "middle"}
+                        onChange={(event) => updateTextLayer(selectedText.id, { verticalAlign: event.target.value })}
+                      >
+                        <option value="top">Top</option>
+                        <option value="middle">Middle</option>
+                        <option value="bottom">Bottom</option>
+                      </select>
+                    </label>
+                    <div className="meme-editor-style-row">
+                      <label className="meme-editor-field">
+                        <span>Box color</span>
+                        <input
+                          type="color"
+                          value={selectedText.boxColor ?? "#000000"}
+                          onChange={(event) => updateTextLayer(selectedText.id, { boxColor: event.target.value })}
+                        />
+                      </label>
+                      <label className="meme-editor-field">
+                        <span>Box opacity</span>
+                        <input
+                          type="range"
+                          min="0"
+                          max="1"
+                          step="0.05"
+                          value={selectedText.boxOpacity ?? 0.15}
+                          onChange={(event) => updateTextLayer(selectedText.id, { boxOpacity: Number(event.target.value) })}
+                        />
+                      </label>
+                    </div>
+                  </>
+                )}
+                <label className="meme-editor-draw-toggle">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(selectedText.gradient)}
+                    onChange={(event) => updateTextLayer(selectedText.id, { gradient: event.target.checked })}
+                  />
+                  Gradient text fill
+                </label>
+                {selectedText.gradient && (
+                  <div className="meme-editor-style-row">
+                    <label className="meme-editor-field">
+                      <span>Gradient end color</span>
+                      <input
+                        type="color"
+                        value={selectedText.gradientColor ?? "#ff765f"}
+                        onChange={(event) => updateTextLayer(selectedText.id, { gradientColor: event.target.value })}
+                      />
+                    </label>
+                    <label className="meme-editor-field">
+                      <span>Gradient type</span>
+                      <select
+                        value={selectedText.gradientType ?? "linear"}
+                        onChange={(event) => updateTextLayer(selectedText.id, { gradientType: event.target.value })}
+                      >
+                        <option value="linear">Linear</option>
+                        <option value="radial">Radial</option>
+                      </select>
+                    </label>
+                  </div>
+                )}
+                <label className="meme-editor-draw-toggle">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(selectedText.glow)}
+                    onChange={(event) => updateTextLayer(selectedText.id, { glow: event.target.checked })}
+                  />
+                  Neon text glow
+                </label>
+                {selectedText.glow && (
+                  <div className="meme-editor-style-row">
+                    <label className="meme-editor-field">
+                      <span>Glow color</span>
+                      <input
+                        type="color"
+                        value={selectedText.glowColor ?? "#ff765f"}
+                        onChange={(event) => updateTextLayer(selectedText.id, { glowColor: event.target.value })}
+                      />
+                    </label>
+                    <label className="meme-editor-field">
+                      <span>Glow blur · {selectedText.glowBlur ?? 12}px</span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="60"
+                        value={selectedText.glowBlur ?? 12}
+                        onChange={(event) => updateTextLayer(selectedText.id, { glowBlur: Number(event.target.value) })}
+                      />
+                    </label>
+                  </div>
+                )}
+              </>
+            )}
             {selectedText.kind === "text" && (
               <label className="meme-editor-field meme-font-size">
                 <span>Line spacing <strong>{(selectedText.lineSpacing ?? 1.08).toFixed(2)}×</strong></span>
@@ -2287,6 +2800,7 @@ export function MemeEditor({
               Drop shadow
             </label>
             {selectedText.shadow && (
+              <>
               <div className="meme-editor-style-row">
                 <label className="meme-editor-field">
                   <span>Shadow color</span>
@@ -2309,6 +2823,30 @@ export function MemeEditor({
                   />
                 </label>
               </div>
+              <div className="meme-editor-style-row">
+                <label className="meme-editor-field">
+                  <span>Shadow direction · {selectedText.shadowAngle ?? 56}°</span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="360"
+                    value={selectedText.shadowAngle ?? 56}
+                    onChange={(event) => updateTextLayer(selectedText.id, { shadowAngle: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="meme-editor-field">
+                  <span>Shadow opacity · {Math.round((selectedText.shadowOpacity ?? 1) * 100)}%</span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    value={selectedText.shadowOpacity ?? 1}
+                    onChange={(event) => updateTextLayer(selectedText.id, { shadowOpacity: Number(event.target.value) })}
+                  />
+                </label>
+              </div>
+              </>
             )}
           </>
         )}

@@ -8,7 +8,10 @@ const MAX_IMAGE_LAYER_LENGTH = 4 * 1024 * 1024 + 128;
 const MAX_IMAGE_LAYER_DATA = 8 * 1024 * 1024 + 1024;
 const MAX_STROKES = 100;
 const MAX_STROKE_POINTS = 20_000;
-const OUTPUT_PRESETS = new Set(["original", "square", "landscape", "portrait", "story"]);
+const OUTPUT_PRESETS = new Set([
+  "original", "square", "landscape", "portrait", "story",
+  "communitySquare", "xLandscape", "socialStory",
+]);
 
 function boundedNumber(value, fallback, min, max) {
   const number = Number(value);
@@ -74,9 +77,36 @@ function normalizeTextLayer(layer) {
     shadowBlur: boundedNumber(layer.shadowBlur, 6, 0, 40),
     shadowOffsetX: boundedNumber(layer.shadowOffsetX, 2, -40, 40),
     shadowOffsetY: boundedNumber(layer.shadowOffsetY, 3, -40, 40),
+    shadowAngle: boundedNumber(layer.shadowAngle, 56, 0, 360),
+    shadowDistance: boundedNumber(layer.shadowDistance, 4, 0, 80),
+    shadowOpacity: boundedNumber(layer.shadowOpacity, 1, 0, 1),
+    glow: Boolean(layer.glow),
+    glowColor: /^#[0-9a-f]{6}$/i.test(layer.glowColor) ? layer.glowColor : "#ff765f",
+    glowBlur: boundedNumber(layer.glowBlur, 12, 0, 60),
+    glowOpacity: boundedNumber(layer.glowOpacity, 0.8, 0, 1),
     captionStyle: ["black-pill", "white-pill"].includes(layer.captionStyle)
       ? layer.captionStyle
       : "classic",
+    textPath: ["straight", "arc", "circle"].includes(layer.textPath) ? layer.textPath : "straight",
+    curveAngle: boundedNumber(layer.curveAngle, 110, 25, 180),
+    boxEnabled: Boolean(layer.boxEnabled),
+    boxWidthPercent: boundedNumber(layer.boxWidthPercent, 0.8, 0.2, 0.96),
+    boxHeightPercent: boundedNumber(layer.boxHeightPercent, 0.3, 0.08, 0.8),
+    paddingPercent: boundedNumber(layer.paddingPercent, 0.06, 0, 0.3),
+    verticalAlign: ["top", "middle", "bottom"].includes(layer.verticalAlign) ? layer.verticalAlign : "middle",
+    boxColor: /^#[0-9a-f]{6}$/i.test(layer.boxColor) ? layer.boxColor : "#000000",
+    boxOpacity: boundedNumber(layer.boxOpacity, 0.15, 0, 1),
+    boxRadius: boundedNumber(layer.boxRadius, 0.18, 0, 0.5),
+    gradient: Boolean(layer.gradient),
+    gradientColor: /^#[0-9a-f]{6}$/i.test(layer.gradientColor) ? layer.gradientColor : "#ff765f",
+    gradientType: layer.gradientType === "radial" ? "radial" : "linear",
+    skewX: boundedNumber(layer.skewX, 0, -0.5, 0.5),
+    skewY: boundedNumber(layer.skewY, 0, -0.5, 0.5),
+    opacity: boundedNumber(layer.opacity, 1, 0, 1),
+    blendMode: ["source-over", "multiply", "screen", "overlay", "difference"].includes(layer.blendMode)
+      ? layer.blendMode
+      : "source-over",
+    isWatermark: Boolean(layer.isWatermark),
     lineSpacing: boundedNumber(layer.lineSpacing, 1.08, 0.8, 2.5),
     color: /^#[0-9a-f]{6}$/i.test(layer.color) ? layer.color : "#ffffff",
     strokeColor: /^#[0-9a-f]{6}$/i.test(layer.strokeColor) ? layer.strokeColor : "#000000",
