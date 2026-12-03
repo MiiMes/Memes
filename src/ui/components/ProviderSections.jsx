@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { PROVIDER_NAMES } from "../constants/appConstants.js";
 import { ExploreSections } from "./ExploreSections.jsx";
 import { MediaCard } from "./MediaComponents.jsx";
+import { MasonryGrid } from "./MasonryGrid.jsx";
 
 function PaginationControl({
   mode,
@@ -148,19 +149,20 @@ export function ProviderSections({
           </div>
         ))}
         {unifiedItems.length ? (
-          <div className="mosaic-grid">
-            {unifiedItems.map((item, index) => (
+          <MasonryGrid
+            items={unifiedItems}
+            getKey={(item, index) => `${item.provider}-${item.id}-${index}`}
+            renderItem={(item) => (
               <MediaCard
                 item={item}
-                key={`${item.provider}-${item.id}-${index}`}
                 copyOnClick={!item.video && item.kind !== "clip"}
                 isFavorite={isFavorite(item)}
                 onToggleFavorite={onToggleFavorite}
                 onEdit={onEdit}
                 onFindSimilar={onFindSimilar}
               />
-            ))}
-          </div>
+            )}
+          />
         ) : !failures.length ? (
           <div className="provider-empty">No results yet. Try another search or provider.</div>
         ) : null}
