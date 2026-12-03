@@ -88,8 +88,8 @@ media URL and caption text. Links are limited to 12 KB and do not embed local
 uploads or image thumbnails; export a portable `.meme` project for those edits.
 Source hosts may block browser-side access, and their media must be reachable
 for a recipient to load the edit.
-Local image sticker layers are included in portable projects, but not edit
-links.
+Small image sticker layers can be included in edit links when the compressed
+URL fits the 12 KB limit; larger edits should be shared as portable projects.
 
 Dropping or pasting an image onto the preview adds it as a sticker; the upload
 control replaces the source media, and dropped video replaces it. On browsers

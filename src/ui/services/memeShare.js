@@ -160,9 +160,6 @@ export function normalizeMemeSettings(settings) {
 }
 
 export function createMemeShareUrl({ sourceUrl, title, provider, settings }, currentUrl = globalThis.location.href) {
-  if (settings?.textLayers?.some((layer) => layer.kind === "image")) {
-    throw new Error("Image sticker layers are not included in edit links. Export a portable project to share them.");
-  }
   let source;
   try {
     source = new URL(sourceUrl);

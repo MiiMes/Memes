@@ -86,8 +86,9 @@ test("compressed share links preserve the MP4 export preference", () => {
   assert.equal(opened.settings.videoOutputFormat, "mp4");
 });
 
-test("share links reject local image sticker layers and direct users to projects", () => {
-  assert.throws(() => createMemeShareUrl({
+test("compressed share links preserve image sticker layers when they fit", () => {
+  const imageDataUrl = "data:image/png;base64,AAAA";
+  const url = createMemeShareUrl({
     sourceUrl: "https://media.example.test/source.gif",
     title: "Sticker edit",
     provider: "test",
@@ -98,8 +99,12 @@ test("share links reject local image sticker layers and direct users to projects
         label: "sticker.png",
         kind: "image",
         text: "",
-        imageDataUrl: "data:image/png;base64,AAAA",
+        imageDataUrl,
       }],
     },
-  }, "https://miimes.example.test/Memes/"), /portable project/);
+  }, "https://miimes.example.test/Memes/");
+  const opened = readMemeShareFromHash(new URL(url).hash);
+
+  assert.equal(opened.error, "");
+  assert.equal(opened.settings.textLayers[0].imageDataUrl, imageDataUrl);
 });

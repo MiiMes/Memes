@@ -1726,7 +1726,7 @@ export function MemeEditor({
           onClick={copyEditLink}
           disabled={isExporting}
         >
-          Copy edit link
+          Copy Share Link
         </button>
         {shareLinkFeedback && <p className="meme-editor-copy-feedback" role="status">{shareLinkFeedback}</p>}
         {shareLink && (
