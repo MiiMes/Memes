@@ -107,7 +107,7 @@ function MemeApp() {
     page, route, query, setQuery, submittedQuery, kind, setKind, locale, setLocale,
     giphyRating, setGiphyRating, tenorContentFilter, setTenorContentFilter,
     giphyRemoveLowContrast, setGiphyRemoveLowContrast,
-    providers, logs, logRequest, mediaQuery, visibleResults, pagedResults, trendingSearchTerms,
+    providers, logs, logRequest, mediaQuery, visibleResults, unifiedItems, trendingSearchTerms,
     trendingSearchErrors, visibleCategories, categoriesQuery, apiAction, setApiAction,
     apiQuery, setApiQuery, apiQueryResult, consoleRoute, consoleJson, copied,
     copyJson, submitSearch, submitEditorSearch, setEditorSearchEnabled,
@@ -119,8 +119,7 @@ function MemeApp() {
     encryptedShareToken, unlockEncryptedShare,
     openEditor, openDraftInEditor, closeEditor,
     recentSearches, recentSearchError, clearRecentSearches,
-    resultsLayout, setResultsLayout, paginationMode, setPaginationMode,
-    resultsPageIndex, goToPreviousResultsPage, goToNextResultsPage, repeatHistorySearch,
+    repeatHistorySearch,
     setFavoritesView, copyCurrentViewLink, viewLinkFeedback,
     similarityState, findSimilar, clearSimilarResults,
   } = useAppController();
@@ -345,6 +344,7 @@ function MemeApp() {
                   <ProviderSections
                     providers={providers}
                     results={visibleResults}
+                    unifiedItems={unifiedItems}
                     loading={mediaQuery.isPending || (mediaQuery.isFetching && !mediaQuery.isFetchingNextPage)}
                     layout="unified"
                     isFavorite={isFavorite}
@@ -439,48 +439,6 @@ function MemeApp() {
                         : page === "explore" ? "Find your thing" : "Browse reactions"}
                   </h2>
                 </div>
-                {isMediaPage && (
-                  <div className="results-view-controls">
-                    {submittedQuery && (
-                      <div className="results-layout-toggle" role="group" aria-label="Results layout">
-                        <button
-                          type="button"
-                          className={resultsLayout === "providers" ? "active" : ""}
-                          aria-pressed={resultsLayout === "providers"}
-                          onClick={() => setResultsLayout("providers")}
-                        >
-                          By provider
-                        </button>
-                        <button
-                          type="button"
-                          className={resultsLayout === "unified" ? "active" : ""}
-                          aria-pressed={resultsLayout === "unified"}
-                          onClick={() => setResultsLayout("unified")}
-                        >
-                          All results
-                        </button>
-                      </div>
-                    )}
-                    <div className="results-layout-toggle" role="group" aria-label="Pagination mode">
-                      <button
-                        type="button"
-                        className={paginationMode === "infinite" ? "active" : ""}
-                        aria-pressed={paginationMode === "infinite"}
-                        onClick={() => setPaginationMode("infinite")}
-                      >
-                        Infinite
-                      </button>
-                      <button
-                        type="button"
-                        className={paginationMode === "paged" ? "active" : ""}
-                        aria-pressed={paginationMode === "paged"}
-                        onClick={() => setPaginationMode("paged")}
-                      >
-                        Paged
-                      </button>
-                    </div>
-                  </div>
-                )}
                 {(isMediaPage || page === "explore") && (
                   <MediaSwitch kind={kind} setKind={setKind} />
                 )}
@@ -526,9 +484,10 @@ function MemeApp() {
                   />
                   <ProviderSections
                     providers={providers}
-                    results={paginationMode === "paged" ? pagedResults : visibleResults}
+                    results={visibleResults}
+                    unifiedItems={unifiedItems}
                     loading={mediaQuery.isPending || (mediaQuery.isFetching && !mediaQuery.isFetchingNextPage)}
-                    layout={resultsLayout}
+                    layout="unified"
                     isFavorite={isFavorite}
                     onToggleFavorite={toggleFavorite}
                     onEdit={openEditor}
@@ -536,11 +495,7 @@ function MemeApp() {
                     hasNextPage={Boolean(mediaQuery.hasNextPage)}
                     isFetchingNextPage={mediaQuery.isFetchingNextPage}
                     onLoadMore={() => mediaQuery.fetchNextPage()}
-                    paginationMode={paginationMode}
-                    currentPage={resultsPageIndex + 1}
-                    totalPages={mediaQuery.data?.pages?.length ?? 0}
-                    onPreviousPage={goToPreviousResultsPage}
-                    onNextPage={goToNextResultsPage}
+                    paginationMode="infinite"
                   />
                 </>
               )}

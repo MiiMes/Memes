@@ -101,6 +101,7 @@ export function ProviderSections({
   onEdit,
   onFindSimilar,
   layout = "providers",
+  unifiedItems = [],
   hasNextPage = false,
   isFetchingNextPage = false,
   onLoadMore,
@@ -130,36 +131,25 @@ export function ProviderSections({
     return <div className="empty-state">Choose at least one provider above to get started.</div>;
   }
   if (layout === "unified") {
-    const itemsByUrl = new Map();
     const failures = [];
     for (const provider of providers) {
       const result = results[provider];
       if (result?.error) failures.push({ provider, error: result.error });
-      for (const item of result?.items ?? []) {
-        const key = `${item.kind}:${item.imageUrl || `${provider}:${item.id}`}`;
-        const existing = itemsByUrl.get(key);
-        if (existing) {
-          if (!existing.providers.includes(provider)) existing.providers.push(provider);
-        } else {
-          itemsByUrl.set(key, { ...item, provider, providers: [provider] });
-        }
-      }
     }
-    const items = Array.from(itemsByUrl.values());
     return (
       <section className="provider-section unified-results">
         <div className="provider-section-heading">
           <h3>All providers</h3>
-          <span className="provider-count">{items.length} results</span>
+          <span className="provider-count">{unifiedItems.length} results</span>
         </div>
         {failures.map(({ provider, error }) => (
           <div className="provider-error" key={provider} role="status">
             {PROVIDER_NAMES[provider]}: {error}
           </div>
         ))}
-        {items.length ? (
+        {unifiedItems.length ? (
           <div className="mosaic-grid">
-            {items.map((item, index) => (
+            {unifiedItems.map((item, index) => (
               <MediaCard
                 item={item}
                 key={`${item.provider}-${item.id}-${index}`}

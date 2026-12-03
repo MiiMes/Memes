@@ -185,8 +185,10 @@ build-time keys in the MiiMes bundle, so this is not a keyless provider API.
 These keys are visible to visitors and must be restricted in each provider
 dashboard.
 Reaction Deck presents filtered favorites in a fullscreen view with
-arrow-key/Space navigation and clipboard actions. The home search can show
-results grouped by provider or in one combined view.
+arrow-key/Space navigation and clipboard actions. Trending and search results
+from GIPHY, Tenor, and KLIPY appear together in one mosaic. Provider pages are
+interleaved, and loading another page appends results without reordering cards
+already shown.
 
 On supported installed desktop PWAs, the manifest registers local image, video,
 and `.meme` project files for **Open with Memes**. Browser support varies; a

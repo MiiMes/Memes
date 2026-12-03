@@ -8,6 +8,7 @@ import { useHashRoute } from "./useHashRoute.js";
 import { useProviderQueries } from "./useProviderQueries.js";
 import { useHistory } from "./useHistory.jsx";
 import { rankSimilarMedia } from "../services/visualSimilarity.js";
+import { mergeProviderPages } from "../services/mergeProviderPages.js";
 import {
   decryptMemeShareToken,
   readMemeShareFromHash,
@@ -542,6 +543,11 @@ export function useAppController() {
     }));
   }, [mediaQuery.data, providers]);
 
+  const unifiedItems = useMemo(
+    () => mergeProviderPages(mediaQuery.data?.pages ?? [], providers),
+    [mediaQuery.data, providers],
+  );
+
   const pagedResults = useMemo(() => {
     const pages = mediaQuery.data?.pages ?? [];
     const currentPage = pages[resultsPageIndex] ?? {};
@@ -705,7 +711,7 @@ export function useAppController() {
     page, route, query, setQuery, submittedQuery, kind, setKind, locale, setLocale,
     giphyRating, setGiphyRating, tenorContentFilter, setTenorContentFilter,
     giphyRemoveLowContrast, setGiphyRemoveLowContrast,
-    providers, logs, logRequest, mediaQuery, visibleResults, pagedResults,
+    providers, logs, logRequest, mediaQuery, visibleResults, unifiedItems, pagedResults,
     favorites, favoritesError, isFavorite, toggleFavorite,
     favoriteFonts, favoriteFontsError, toggleFavoriteFont, exportData, importData,
     collections, collectionsError, createCollection, updateFavorite,
