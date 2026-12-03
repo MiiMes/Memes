@@ -168,6 +168,21 @@ h1, h2, h3, p { margin-top: 0; }
 .favorites-empty a { color: #c94f3f; font-weight: 700; }
 .favorites-empty a:hover { text-decoration: underline; }
 .favorites-deck-launch { margin-top: 20px; }
+.history-note { margin: -12px 0 20px; color: #77767a; font-size: 11px; }
+.history-count { color: #89878a; font-size: 11px; }
+.history-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); align-items: start; gap: 13px; }
+.history-entry { min-width: 0; overflow: hidden; border: 1px solid #e8e7e5; border-radius: 9px; background: white; }
+.history-entry-meta { display: flex; justify-content: space-between; gap: 8px; padding: 10px 11px 8px; margin: 0; color: #77767a; font-size: 9px; }
+.history-entry-meta strong { color: #39383a; }
+.history-entry-meta time { text-align: right; }
+.history-entry .media-card { border-radius: 0; }
+.history-query { display: flex; width: calc(100% - 20px); justify-content: space-between; gap: 8px; margin: 0 10px 10px; padding: 13px; border: 1px solid #e8e7e5; border-radius: 6px; color: #29282a; background: #faf9f8; text-align: left; font-weight: 600; }
+.history-query span:first-child { overflow-wrap: anywhere; }
+.history-placeholder { display: grid; min-height: 100px; place-items: center; padding: 14px; color: #555357; background: #f3f1ef; text-align: center; font-size: 12px; }
+.history-entry-title { overflow: hidden; margin: 0; padding: 9px 10px; color: #77767a; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.history-empty p { margin-bottom: 10px; }
+.history-empty a { color: #c94f3f; font-weight: 700; }
+.history-empty a:hover { text-decoration: underline; }
 .local-drafts-library { display: grid; gap: 10px; margin-top: 35px; }
 .local-drafts-library > header { display: flex; align-items: end; justify-content: space-between; gap: 12px; }
 .local-drafts-library > header h3 { margin: 0; font: 600 21px "Space Grotesk", sans-serif; letter-spacing: -.5px; }
@@ -398,6 +413,7 @@ footer { min-height: 95px; display: flex; align-items: center; gap: 22px; paddin
   .section-heading { align-items: start; flex-direction: column; }
   .section-heading h2 { font-size: 26px; }
   .mosaic-grid { grid-template-columns: repeat(auto-fill, minmax(135px, 1fr)); gap: 8px; }
+  .history-grid { grid-template-columns: repeat(auto-fill, minmax(135px, 1fr)); gap: 8px; }
   .reaction-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .reaction-card { min-height: 72px; gap: 9px; padding: 9px; font-size: 11px; }
   .reaction-emoji { width: 40px; height: 40px; }

@@ -1,6 +1,6 @@
 import { LOCALES, MEDIA_TYPES, PROVIDERS } from "../constants/appConstants.js";
 
-const ROUTE_PAGES = new Set(["explore", "reactions", "favorites", "editor", "api"]);
+const ROUTE_PAGES = new Set(["explore", "reactions", "favorites", "history", "editor", "api"]);
 const MEDIA_KINDS = new Set(MEDIA_TYPES.map(([kind]) => kind));
 const LOCALE_CODES = new Set(LOCALES.map(([locale]) => locale));
 

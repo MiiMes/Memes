@@ -6,6 +6,7 @@ import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { LOCALES } from "./constants/appConstants.js";
 import { ApiConsole } from "./components/ApiConsole.jsx";
 import { FavoritesSection } from "./components/FavoritesSection.jsx";
+import { HistorySection } from "./components/HistorySection.jsx";
 import { MemeEditor } from "./components/MemeEditor.jsx";
 import { MediaSwitch, ProviderFilters } from "./components/MediaComponents.jsx";
 import { ProviderSections } from "./components/ProviderSections.jsx";
@@ -14,6 +15,7 @@ import { SimilarResults } from "./components/SimilarResults.jsx";
 import { PwaStatus } from "./components/PwaStatus.jsx";
 import { TrendingSearchStrip } from "./components/TrendingSearchStrip.jsx";
 import { useAppController } from "./hooks/useAppController.js";
+import { HistoryProvider, useHistory } from "./hooks/useHistory.jsx";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -28,13 +30,16 @@ const queryClient = new QueryClient({
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <MemeApp />
+      <HistoryProvider>
+        <MemeApp />
+      </HistoryProvider>
       <ReactQueryDevtools buttonPosition="bottom-right" />
     </QueryClientProvider>
   );
 }
 
 function MemeApp() {
+  const { entries: history, error: historyError, recordHistory, clearHistory } = useHistory();
   const {
     page, query, setQuery, submittedQuery, kind, setKind, locale, setLocale,
     providers, logs, logRequest, mediaQuery, visibleResults, pagedResults, trendingSearchTerms,
@@ -48,7 +53,7 @@ function MemeApp() {
     openEditor, openDraftInEditor, closeEditor,
     recentSearches, recentSearchError, clearRecentSearches,
     resultsLayout, setResultsLayout, paginationMode, setPaginationMode,
-    resultsPageIndex, goToPreviousResultsPage, goToNextResultsPage,
+    resultsPageIndex, goToPreviousResultsPage, goToNextResultsPage, repeatHistorySearch,
     similarityState, findSimilar, clearSimilarResults,
   } = useAppController();
   const isMediaPage = page === "home" || page === "search";
@@ -60,9 +65,11 @@ function MemeApp() {
         ? "Reaction GIFs"
         : page === "favorites"
           ? "Favorites"
-          : page === "editor"
-            ? "Meme editor"
-            : "API console";
+          : page === "history"
+            ? "History"
+            : page === "editor"
+              ? "Meme editor"
+              : "API console";
 
   return (
     <div className="app-shell">
@@ -74,6 +81,7 @@ function MemeApp() {
           <a className={page === "explore" ? "active" : ""} href="#/explore">Explore</a>
           <a className={page === "reactions" ? "active" : ""} href="#/reactions">Reactions</a>
           <a className={page === "favorites" ? "active" : ""} href="#/favorites">Favorites</a>
+          <a className={page === "history" ? "active" : ""} href="#/history">History</a>
           <a className={page === "api" ? "active" : ""} href="#/api">API console</a>
         </nav>
         <PwaStatus />
@@ -104,9 +112,11 @@ function MemeApp() {
                       ? "Every feeling has a GIF. Find yours."
                       : page === "favorites"
                         ? "Your favorite GIFs, all in one place."
-                        : page === "editor"
-                          ? "Add captions to a GIF and export your animated meme."
-                          : "Run provider requests and inspect JSON, status, and timing."}
+                        : page === "history"
+                          ? "Your recent searches, clicks, and shares."
+                          : page === "editor"
+                            ? "Add captions to a GIF and export your animated meme."
+                            : "Run provider requests and inspect JSON, status, and timing."}
             </p>
             {isMediaPage && (
               <>
@@ -146,6 +156,9 @@ function MemeApp() {
           {favoritesError && (
             <p className="favorites-storage-error" role="status">{favoritesError}</p>
           )}
+          {historyError && page !== "history" && (
+            <p className="favorites-storage-error" role="status">{historyError}</p>
+          )}
           {page === "api" ? (
             <ApiConsole
               action={apiAction}
@@ -179,6 +192,18 @@ function MemeApp() {
               favoriteFonts={favoriteFonts}
               favoriteFontsError={favoriteFontsError}
               onToggleFavoriteFont={toggleFavoriteFont}
+              onHistory={recordHistory}
+            />
+          ) : page === "history" ? (
+            <HistorySection
+              entries={history}
+              error={historyError}
+              onClear={clearHistory}
+              onRepeatSearch={repeatHistorySearch}
+              isFavorite={isFavorite}
+              onToggleFavorite={toggleFavorite}
+              onEdit={openEditor}
+              onFindSimilar={findSimilar}
             />
           ) : page === "favorites" ? (
             <>

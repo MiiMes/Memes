@@ -6,6 +6,7 @@ import { getLogicalRoute } from "../utils/routes.js";
 import { useFavorites } from "./useFavorites.js";
 import { useHashRoute } from "./useHashRoute.js";
 import { useProviderQueries } from "./useProviderQueries.js";
+import { useHistory } from "./useHistory.jsx";
 import { rankSimilarMedia } from "../services/visualSimilarity.js";
 import { readMemeShareFromHash } from "../services/memeShare.js";
 
@@ -51,6 +52,7 @@ function loadRecentSearches() {
 
 export function useAppController() {
   const { page, route, navigate, navigateToHash } = useHashRoute();
+  const { recordHistory } = useHistory();
   const [sharedMeme] = useState(readMemeShareFromHash);
   const {
     favorites, favoritesError, isFavorite, toggleFavorite,
@@ -88,6 +90,7 @@ export function useAppController() {
   });
   const similarityRequestRef = useRef(0);
   const skipSearchRouteSyncRef = useRef(true);
+  const initialShareRecordedRef = useRef(false);
   const [recentSearchState, setRecentSearchState] = useState(loadRecentSearches);
   const { searches: recentSearches, error: recentSearchError } = recentSearchState;
 
@@ -133,12 +136,20 @@ export function useAppController() {
   ]);
 
   useEffect(() => {
+    if (sharedMeme.item && !initialShareRecordedRef.current) {
+      initialShareRecordedRef.current = true;
+      recordHistory({ action: "shared", item: sharedMeme.item });
+    }
+  }, [recordHistory, sharedMeme.item]);
+
+  useEffect(() => {
     function handleSharedHash() {
       const hash = globalThis.location.hash;
       if (hash === sharedHashRef.current) return;
       sharedHashRef.current = hash;
       const shared = readMemeShareFromHash(hash);
       if (!shared.item && !shared.error) return;
+      if (shared.item) recordHistory({ action: "shared", item: shared.item });
       setEditorItem(shared.item);
       setEditorSettings(shared.settings);
       setEditorFile(null);
@@ -148,7 +159,7 @@ export function useAppController() {
     }
     globalThis.addEventListener("hashchange", handleSharedHash);
     return () => globalThis.removeEventListener("hashchange", handleSharedHash);
-  }, []);
+  }, [recordHistory]);
 
   const openLocalFile = useCallback((file) => {
     setFileOpenError("");
@@ -216,6 +227,15 @@ export function useAppController() {
     const term = query.trim();
     if (term) {
       rememberSearch(term);
+      recordHistory({
+        action: "search",
+        query: term,
+        kind,
+        locale,
+        providers,
+        resultsLayout,
+        paginationMode,
+      });
       navigate("search", {
         query: term,
         kind,
@@ -230,6 +250,15 @@ export function useAppController() {
   function chooseSearch(term, provider, searchKind = kind) {
     const selectedProviders = provider ? [provider] : providers;
     rememberSearch(term);
+    recordHistory({
+      action: "search",
+      query: term,
+      kind: searchKind,
+      locale,
+      providers: selectedProviders,
+      resultsLayout,
+      paginationMode,
+    });
     navigate("search", {
       query: term,
       kind: searchKind,
@@ -237,6 +266,39 @@ export function useAppController() {
       providers: selectedProviders,
       resultsLayout,
       paginationMode,
+    });
+  }
+
+  function repeatHistorySearch(entry) {
+    const term = String(entry.query ?? "").trim();
+    if (!term) return;
+    const searchKind = entry.kind || kind;
+    const searchLocale = entry.locale || locale;
+    const selectedProviders = Array.isArray(entry.providers) ? entry.providers : providers;
+    const searchLayout = entry.resultsLayout || resultsLayout;
+    const searchPagination = entry.paginationMode || paginationMode;
+    setKind(searchKind);
+    setLocale(searchLocale);
+    setProviders(selectedProviders);
+    setResultsLayout(searchLayout);
+    setPaginationMode(searchPagination);
+    rememberSearch(term);
+    recordHistory({
+      action: "search",
+      query: term,
+      kind: searchKind,
+      locale: searchLocale,
+      providers: selectedProviders,
+      resultsLayout: searchLayout,
+      paginationMode: searchPagination,
+    });
+    navigate("search", {
+      query: term,
+      kind: searchKind,
+      locale: searchLocale,
+      providers: selectedProviders,
+      resultsLayout: searchLayout,
+      paginationMode: searchPagination,
     });
   }
 
@@ -481,7 +543,7 @@ export function useAppController() {
     consoleRoute, consoleJson, copied, copyJson, submitSearch, chooseSearch,
     recentSearches, recentSearchError, clearRecentSearches,
     resultsLayout, setResultsLayout, paginationMode, setPaginationMode,
-    resultsPageIndex, goToPreviousResultsPage, goToNextResultsPage,
+    resultsPageIndex, goToPreviousResultsPage, goToNextResultsPage, repeatHistorySearch,
     similarityState, findSimilar, clearSimilarResults,
     toggleProvider, runApi: () => setApiRunId((current) => current + 1),
     clearLogs: () => setLogs([]),

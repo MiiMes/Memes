@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { MEDIA_TYPES, PROVIDER_NAMES, PROVIDERS } from "../constants/appConstants.js";
 import { copyMediaToClipboard } from "../services/clipboard.js";
+import { useHistory } from "../hooks/useHistory.jsx";
 
 export function MediaSwitch({ kind, setKind }) {
   return (
@@ -46,6 +47,7 @@ export function MediaCard({
   onFindSimilar,
   similarityScore,
 }) {
+  const { recordHistory } = useHistory();
   const videoRef = useRef(null);
   const copyFeedbackTimer = useRef(null);
   const [muted, setMuted] = useState(true);
@@ -106,6 +108,7 @@ export function MediaCard({
   }
 
   function handleClick() {
+    recordHistory({ action: "clicked", item });
     if (copyOnClick) {
       void copyResult();
     } else if (item.video) {
@@ -184,7 +187,10 @@ export function MediaCard({
           aria-label={`${isFavorite ? "Remove" : "Add"} ${item.title} ${isFavorite ? "from" : "to"} favorites`}
           aria-pressed={isFavorite}
           title={isFavorite ? "Remove from favorites" : "Add to favorites"}
-          onClick={() => onToggleFavorite(item)}
+          onClick={() => {
+            recordHistory({ action: isFavorite ? "unfavorite" : "favorite", item });
+            onToggleFavorite(item);
+          }}
         >
           <span aria-hidden="true">{isFavorite ? "♥" : "♡"}</span>
         </button>
@@ -195,7 +201,10 @@ export function MediaCard({
           type="button"
           aria-label={`Edit ${item.title} as a meme`}
           title="Edit meme"
-          onClick={() => onEdit(item)}
+          onClick={() => {
+            recordHistory({ action: "edit", item });
+            onEdit(item);
+          }}
         >
           <span aria-hidden="true">✎</span>
         </button>
@@ -206,7 +215,10 @@ export function MediaCard({
           type="button"
           aria-label={`Find images similar to ${item.title}`}
           title="Find similar images"
-          onClick={() => onFindSimilar(item)}
+          onClick={() => {
+            recordHistory({ action: "similar", item });
+            onFindSimilar(item);
+          }}
         >
           <span aria-hidden="true">⌕</span>
         </button>

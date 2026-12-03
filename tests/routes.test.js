@@ -4,7 +4,7 @@ import { buildRouteHash, readRoute } from "../src/ui/utils/routes.js";
 
 test("root and non-search routes remain directly addressable", () => {
   assert.equal(readRoute("#/").page, "home");
-  for (const page of ["explore", "reactions", "favorites", "editor", "api"]) {
+  for (const page of ["explore", "reactions", "favorites", "history", "editor", "api"]) {
     assert.equal(readRoute(`#/${page}`).page, page);
   }
   assert.equal(readRoute("#/unknown").page, "home");

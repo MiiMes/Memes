@@ -77,6 +77,7 @@ export function MemeEditor({
   favoriteFonts = [],
   favoriteFontsError = "",
   onToggleFavoriteFont,
+  onHistory,
 }) {
   const [textLayers, setTextLayers] = useState([
     { id: "top", label: "Top text", text: "", position: "top" },
@@ -1160,6 +1161,15 @@ export function MemeEditor({
 
     try {
       await navigator.share(shareData);
+      onHistory?.({
+        action: "shared",
+        item: item ?? {
+          title: uploadedBlob?.name || "Shared meme",
+          provider: "local-media",
+          kind: "gif",
+          imageUrl: sourceUrl,
+        },
+      });
       setOutputActionFeedback("Meme shared.");
     } catch (cause) {
       if (cause instanceof Error && cause.name === "AbortError") return;
@@ -1188,6 +1198,15 @@ export function MemeEditor({
         },
       });
       setShareLink(url);
+      onHistory?.({
+        action: "share-link",
+        item: item ?? {
+          title: uploadedBlob?.name || "Shared meme",
+          provider: "local-media",
+          kind: "gif",
+          imageUrl: sourceUrl,
+        },
+      });
       if (typeof navigator.clipboard?.writeText !== "function") {
         throw new Error("Clipboard access is unavailable. Copy the link from the field below.");
       }
