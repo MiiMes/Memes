@@ -59,14 +59,27 @@ async function fetchProviderPage(request) {
   return response;
 }
 
+async function getCachedProviderPage(request) {
+  try {
+    const cache = await caches.open(PROVIDER_API_CACHE);
+    const cached = await cache.match(request);
+    return cached?.ok ? cached : null;
+  } catch (cause) {
+    console.error("Could not read cached provider search results.", cause);
+    return null;
+  }
+}
+
 function unavailableProviderResponse() {
   const message = "The provider request could not be completed. Check your connection and try again.";
   return new Response(JSON.stringify({ message, error: { message } }), {
     status: 503,
     headers: {
       "Access-Control-Allow-Origin": "*",
+      "Access-Control-Expose-Headers": "X-Memes-Offline-Fallback",
       "Cache-Control": "no-store",
       "Content-Type": "application/json",
+      "X-Memes-Offline-Fallback": "true",
     },
   });
 }
@@ -111,18 +124,12 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (url.protocol === "https:" && PROVIDER_API_HOSTS.has(url.hostname)) {
-    const updateResponse = fetchProviderPage(request).catch(() => null);
-    event.waitUntil(updateResponse.then(() => undefined));
     event.respondWith(
-      caches.open(PROVIDER_API_CACHE)
-        .then((cache) => cache.match(request))
-        .catch((cause) => {
-          console.error("Could not read cached provider search results.", cause);
-          return null;
-        })
-        .then((cached) => cached?.ok ? cached : updateResponse.then((response) =>
-          response || unavailableProviderResponse(),
-        )),
+      fetchProviderPage(request).catch(async (cause) => {
+        console.error("Provider request failed; checking the offline cache.", cause);
+        const cached = await getCachedProviderPage(request);
+        return cached ?? unavailableProviderResponse();
+      }),
     );
     return;
   }

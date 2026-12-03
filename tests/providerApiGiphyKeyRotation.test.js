@@ -65,6 +65,26 @@ test("GIPHY does not rotate keys for non-retriable client errors", async (t) => 
   assert.equal(result.error, "invalid query");
 });
 
+test("GIPHY does not rotate keys for a service-worker offline fallback", async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  let attempts = 0;
+  globalThis.fetch = async () => {
+    attempts += 1;
+    return new Response(JSON.stringify({ message: "Check your connection." }), {
+      status: 503,
+      headers: { "X-Memes-Offline-Fallback": "true" },
+    });
+  };
+
+  const result = await requestProvider("giphy", "search", requestOptions, () => {});
+
+  assert.equal(attempts, 1);
+  assert.equal(result.error, "Check your connection.");
+});
+
 test("GIPHY attempts every configured key before returning a provider error", async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {

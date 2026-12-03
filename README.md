@@ -248,12 +248,14 @@ image URL in the editor without host permissions or uploads. Some image hosts
 block browser-side editing, in which case download the image and open it
 locally. The installable PWA caches the app shell and static assets after the
 first visit, keeps up to 60 previously viewed external image previews, and
-caches up to 60 provider result pages for offline replay. Previously cached
-searches and previews can be reopened offline; new provider searches and
-uncached source media still require a network connection. Failed provider
-requests without a cached result return a readable 503 response instead of a
-rejected service-worker fetch; the editor reports the provider error. Local drafts and
-generated favorites remain on-device. Offline availability depends on the
+caches up to 60 successful provider result pages for offline replay. Provider
+requests are network-first so current provider errors are not hidden by cached
+successes; a cached result is used only when the network request fails. New
+provider searches and uncached source media still require a network connection.
+Failed provider requests without a cached result return a readable 503 response
+marked as an offline fallback instead of a rejected service-worker fetch; GIPHY
+key rotation does not treat that fallback as a provider-key error. Local drafts
+and generated favorites remain on-device. Offline availability depends on the
 browser retaining its service-worker and cache storage.
 
 The language/region selector includes Tenor's documented search languages and
@@ -270,7 +272,9 @@ with each remaining key once before reporting the error. The existing
 `VITE_GIPHY_API_KEY` remains supported and is included as a fallback if it is
 not already in the list. These are public browser keys; this rotation is
 availability handling, not a way to conceal credentials or evade provider
-limits.
+limits. Retries honor `Retry-After` when supplied and use a short backoff;
+network failures and service-worker offline fallbacks do not trigger key
+rotation.
 Search and trending views expose GIPHY ratings (`G`, `PG`, `PG-13`, `R`, or
 unfiltered) and the documented low-contrast exclusion option, plus Tenor's
 `high`, `medium`, `low`, and `off` content-filter levels. These settings are

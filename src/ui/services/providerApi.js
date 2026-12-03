@@ -8,6 +8,18 @@ function shouldRotateGiphyKey(status, keyCount) {
     (status === 401 || status === 403 || status === 429 || status >= 500);
 }
 
+function giphyRetryDelay(response, attempt) {
+  const retryAfter = response.headers.get("retry-after");
+  const retryAfterSeconds = Number(retryAfter);
+  const retryAfterDate = retryAfter ? Date.parse(retryAfter) : NaN;
+  const serverDelay = Number.isFinite(retryAfterSeconds)
+    ? retryAfterSeconds * 1000
+    : Number.isFinite(retryAfterDate)
+      ? retryAfterDate - Date.now()
+      : 0;
+  return Math.min(10000, Math.max(serverDelay, 250 * (2 ** attempt)));
+}
+
 export function providerIsConfigured(provider) {
   if (provider === "giphy") return PROVIDER_CONFIG.giphy.keys.length > 0;
   if (provider === "tenor") {
@@ -341,6 +353,7 @@ export async function requestProvider(provider, action, options, logRequest) {
 
     const startedAt = performance.now();
     let status = "network error";
+    let giphyKeyRotationAllowed = false;
     const attemptRequestId = attemptCount > 1 ? `${requestId}-${attempt + 1}` : requestId;
     const logAttempt = (itemCount, error) => logRequest({
       requestId: attemptRequestId,
@@ -357,6 +370,10 @@ export async function requestProvider(provider, action, options, logRequest) {
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
       status = response.status;
+      giphyKeyRotationAllowed =
+        provider === "giphy" &&
+        response.headers.get("X-Memes-Offline-Fallback") !== "true" &&
+        shouldRotateGiphyKey(response.status, giphyKeys.length);
       let payload;
       try {
         payload = await response.json();
@@ -370,14 +387,24 @@ export async function requestProvider(provider, action, options, logRequest) {
           payload.meta?.msg ??
           payload.error?.message ??
           `${PROVIDER_NAMES[provider]} returned HTTP ${response.status}.`;
-        if (provider === "giphy" &&
-            shouldRotateGiphyKey(response.status, giphyKeys.length) &&
-            attempt < attemptCount - 1) {
-          logAttempt(0, message);
-          giphyKeyIndex = (keyIndex + 1) % giphyKeys.length;
-          continue;
+        if (giphyKeyRotationAllowed) {
+          if (attempt < attemptCount - 1) {
+            logAttempt(0, message);
+            await new Promise((resolve) =>
+              setTimeout(resolve, giphyRetryDelay(response, attempt)),
+            );
+            giphyKeyIndex = (keyIndex + 1) % giphyKeys.length;
+            continue;
+          }
+          giphyKeyIndex = (firstKeyIndex + 1) % giphyKeys.length;
         }
-        throw new Error(message);
+        logAttempt(0, message);
+        return {
+          items: [],
+          raw: { error: message },
+          error: message,
+          endpoint: safeRequestUrl(url.href),
+        };
       }
 
       const items = mediaItems(provider, action, payload, options.kind);
@@ -397,18 +424,6 @@ export async function requestProvider(provider, action, options, logRequest) {
       };
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
-      const shouldRotate =
-        provider === "giphy" &&
-        typeof status === "number" &&
-        shouldRotateGiphyKey(status, giphyKeys.length);
-      if (shouldRotate && attempt < attemptCount - 1) {
-        logAttempt(0, message);
-        giphyKeyIndex = (keyIndex + 1) % giphyKeys.length;
-        continue;
-      }
-      if (shouldRotate) {
-        giphyKeyIndex = (firstKeyIndex + 1) % giphyKeys.length;
-      }
       logAttempt(0, message);
       return { items: [], raw: { error: message }, error: message, endpoint: safeRequestUrl(url.href) };
     }

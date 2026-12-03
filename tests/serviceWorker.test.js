@@ -56,6 +56,7 @@ test("provider fetch failures return a CORS-readable offline response instead of
 
   assert.equal(response.status, 503);
   assert.equal(response.headers.get("access-control-allow-origin"), "*");
+  assert.equal(response.headers.get("x-memes-offline-fallback"), "true");
   assert.match((await response.json()).message, /check your connection/i);
 });
 
@@ -93,4 +94,24 @@ test("stale cached provider errors do not override a successful network response
 
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { data: [{ id: "fresh" }] });
+});
+
+test("online provider errors are not hidden by cached successes", async () => {
+  const cachedResponse = new Response('{"data":[{"id":"stale"}]}', {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+  const networkResponse = new Response('{"message":"rate limited"}', {
+    status: 503,
+    headers: { "content-type": "application/json" },
+  });
+  const worker = createProviderWorker({
+    fetchImpl: async () => networkResponse,
+    cachedResponse,
+  });
+
+  const response = await worker.responsePromise;
+
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { message: "rate limited" });
 });
