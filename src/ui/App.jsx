@@ -537,6 +537,7 @@ function MemeApp() {
               onPanicCover={() => setPrivacyCover(true)}
               onToggleDualWorkspace={toggleDualWorkspace}
               dualWorkspaceOpen={dualWorkspace}
+              apiLogs={logs}
             />
             </div>
           ) : page === "history" ? (

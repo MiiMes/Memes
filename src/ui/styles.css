@@ -313,6 +313,13 @@ h1, h2, h3, p { margin-top: 0; }
 .meme-webhook-tools { display: grid; gap: 10px; padding: 12px; border: 1px solid #e8e7e5; border-radius: 7px; color: #555357; font-size: 11px; }
 .meme-webhook-tools summary { cursor: pointer; color: #272628; font-weight: 700; }
 .meme-webhook-tools > p { margin: 0; color: #858387; line-height: 1.5; }
+.meme-developer-tools { margin-top: 10px; }
+.meme-developer-tools > details { display: grid; gap: 8px; padding: 10px; border: 1px solid #e8e7e5; border-radius: 6px; background: #faf9f8; }
+.meme-developer-tools > details summary { margin-bottom: 5px; }
+.meme-developer-tools textarea { min-height: 76px; padding: 9px; border: 1px solid #e2e0de; border-radius: 6px; font: 10px/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
+.meme-developer-template-list { display: grid; gap: 6px; padding: 9px; border: 1px solid #e8e7e5; border-radius: 6px; background: #faf9f8; }
+.meme-developer-template-list strong { color: #555357; font-size: 10px; }
+.meme-developer-template-list button { min-height: 32px; border: 1px solid #e4e3e1; border-radius: 5px; color: #555357; background: white; font-size: 10px; text-align: left; }
 .meme-encrypted-share-unlock { display: grid; gap: 12px; max-width: 440px; margin: 30px auto; padding: 20px; border: 1px solid #e8e7e5; border-radius: 11px; background: white; }
 .meme-encrypted-share-unlock h2, .meme-encrypted-share-unlock p { margin: 0; }
 .meme-encrypted-share-unlock h2 { font: 600 22px "Space Grotesk", sans-serif; }

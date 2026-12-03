@@ -116,6 +116,21 @@ local QR code can hand off a supported HTTPS share link to a phone. Local media
 files are not included in share links or QR codes. Discord and Slack webhook
 tools only create copyable JSON payloads; they do not send requests.
 
+The editor's **Developer tools & export utilities** panel imports browser-local
+JSON template indexes such as `{"templates":[{"title":"Example","url":"https://cdn.example.test/meme.gif","tags":["reaction"]}]}`,
+creates Markdown/HTML snippets, copies an image-capture
+bookmarklet, exports still-image captions as SVG, adds a share-link QR to a
+rendered image, and batches up to ten still images into a ZIP. Uploaded JPEG
+photos are re-encoded as PNG locally to discard metadata. Custom TTF/WOFF2
+fonts are session-only. The optional WebLLM caption tool downloads its model on
+first use, requires WebGPU, and uses the media title and current captions as
+text context plus an optional user-provided image description; unlike the
+browser-native visual copilot, it does not inspect image pixels. A performance drawer reports animation-frame rate, browser-
+exposed JavaScript heap, and recent provider latency; memory readings are not
+available in every browser. SVG output embeds the original still-image source
+and keeps text as vectors; it does not reproduce every image effect, drawing,
+or sticker layer. QR-marked animated GIF exports become still PNG images.
+
 Publishing to Nostr, ActivityPub/Fediverse, Matrix, or Bluesky, IPFS pinning,
 WebTorrent swarms, and public DHT room discovery are not included in this
 browser-only build. Those features need externally hosted protocol services,

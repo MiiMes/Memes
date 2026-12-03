@@ -8,6 +8,7 @@ import {
 import { createExportPack } from "../services/exportPack.js";
 import { deleteMemeDraft, readMemeDrafts, saveMemeDraft } from "../services/favorites.js";
 import { MEME_FONTS } from "../constants/memeFonts.js";
+import { MemeDeveloperTools } from "./MemeDeveloperTools.jsx";
 import { MemeCollaboration } from "./MemeCollaboration.jsx";
 import {
   createCaptionedMedia,
@@ -39,6 +40,7 @@ import {
 import { removeImageBackground } from "../services/onDeviceAi.js";
 import { getRandomCaption } from "../services/searchAssist.js";
 import { translateUi } from "../services/uiLocalization.js";
+import { stripPhotoMetadata } from "../services/photoPrivacy.js";
 
 const EXPORT_PRESETS = {
   original: null,
@@ -186,6 +188,7 @@ export function MemeEditor({
   onPanicCover,
   onToggleDualWorkspace,
   dualWorkspaceOpen = false,
+  apiLogs = [],
 }) {
   const [textLayers, setTextLayers] = useState([
     { id: "top", label: "Top text", text: "", position: "top" },
@@ -268,6 +271,7 @@ export function MemeEditor({
   const [webhookPayload, setWebhookPayload] = useState("");
   const [webhookFeedback, setWebhookFeedback] = useState("");
   const [fontFeedback, setFontFeedback] = useState("");
+  const [customFonts, setCustomFonts] = useState([]);
   const [snapGuides, setSnapGuides] = useState({ vertical: null, horizontal: null });
   const [historyEntries, setHistoryEntries] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -294,6 +298,7 @@ export function MemeEditor({
   const [paletteColors, setPaletteColors] = useState([]);
   const [paletteFeedback, setPaletteFeedback] = useState("");
   const projectFileRef = useRef(null);
+  const uploadSequenceRef = useRef(0);
   const autoDraftIdRef = useRef(initialDraft?.id ?? null);
   const autoSaveSequenceRef = useRef(0);
   const draftTitleRef = useRef(initialDraft?.title || item?.title || "");
@@ -1923,27 +1928,39 @@ export function MemeEditor({
     setSnapGuides({ vertical: null, horizontal: null });
   }
 
-  function useUploadedFile(file) {
-    if (!file) return;
+  async function useUploadedFile(file) {
+    if (!file) return false;
+    const sequence = ++uploadSequenceRef.current;
     const supportedTypes = new Set([
       "image/gif", "image/jpeg", "image/png", "image/webp",
       "video/mp4", "video/webm", "video/ogg", "video/quicktime",
     ]);
     if (!supportedTypes.has(file.type)) {
       setExportError("Choose a GIF, JPEG, PNG, WebP, MP4, WebM, Ogg, or QuickTime video.");
-      return;
+      return false;
     }
     if (file.size > 20 * 1024 * 1024) {
       setExportError("This media file is too large to edit in the browser (20 MB maximum).");
-      return;
+      return false;
     }
+
+    let safeFile = file;
+    try {
+      safeFile = await stripPhotoMetadata(file);
+    } catch (cause) {
+      if (sequence === uploadSequenceRef.current) {
+        setExportError(`Photo privacy processing failed. ${cause instanceof Error ? cause.message : String(cause)}`);
+      }
+      return false;
+    }
+    if (sequence !== uploadSequenceRef.current) return false;
 
     autoDraftIdRef.current = null;
     resetEditorHistory();
     draftSourceUrlRef.current = "";
-    draftTitleRef.current = file.name || item?.title || "Untitled meme";
-    setUploadedBlob(file);
-    setUploadedUrl(URL.createObjectURL(file));
+    draftTitleRef.current = safeFile.name || item?.title || "Untitled meme";
+    setUploadedBlob(safeFile);
+    setUploadedUrl(URL.createObjectURL(safeFile));
     setTimeline({ startMs: 0, endMs: 0, speed: 1, reverse: false });
     setGifOptions(DEFAULT_GIF_OPTIONS);
     setGifFramePreviews([]);
@@ -1963,6 +1980,7 @@ export function MemeEditor({
     setShareLinkFeedback("");
     setFavoriteActionError("");
     setOutputActionFeedback("");
+    return true;
   }
 
   async function saveDraft() {
@@ -2726,6 +2744,32 @@ export function MemeEditor({
     }
   }
 
+  async function copyWebhookPayload() {
+    setWebhookFeedback("");
+    try {
+      const caption = textLayers
+        .filter((layer) => layer.kind !== "image")
+        .map((layer) => layer.text.trim())
+        .filter(Boolean)
+        .join("\n");
+      const payload = buildMemeWebhookPayload(webhookPlatform, {
+        mediaUrl: webhookMediaUrl,
+        title: item?.title || uploadedBlob?.name || "Meme",
+        caption,
+        shareUrl: shareLink,
+      });
+      const serialized = JSON.stringify(payload, null, 2);
+      setWebhookPayload(serialized);
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard access is unavailable. Copy the payload from the field below.");
+      }
+      await navigator.clipboard.writeText(serialized);
+      setWebhookFeedback(`${webhookPlatform === "discord" ? "Discord" : "Slack"} JSON payload copied. No webhook request was sent.`);
+    } catch (cause) {
+      setWebhookFeedback(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
   async function generateQrHandoff() {
     setQrFeedback("");
     try {
@@ -2734,31 +2778,6 @@ export function MemeEditor({
         throw new Error("This link is too large for a reliable QR code. Simplify the edit or use the copyable link.");
       }
 
-      async function copyWebhookPayload() {
-        setWebhookFeedback("");
-        try {
-          const caption = textLayers
-            .filter((layer) => layer.kind !== "image")
-            .map((layer) => layer.text.trim())
-            .filter(Boolean)
-            .join("\n");
-          const payload = buildMemeWebhookPayload(webhookPlatform, {
-            mediaUrl: webhookMediaUrl,
-            title: item?.title || uploadedBlob?.name || "Meme",
-            caption,
-            shareUrl: shareLink,
-          });
-          const serialized = JSON.stringify(payload, null, 2);
-          setWebhookPayload(serialized);
-          if (!navigator.clipboard?.writeText) {
-            throw new Error("Clipboard access is unavailable. Copy the payload from the field below.");
-          }
-          await navigator.clipboard.writeText(serialized);
-          setWebhookFeedback(`${webhookPlatform === "discord" ? "Discord" : "Slack"} JSON payload copied. No webhook request was sent.`);
-        } catch (cause) {
-          setWebhookFeedback(cause instanceof Error ? cause.message : String(cause));
-        }
-      }
       const dataUrl = await QRCode.toDataURL(url, {
         errorCorrectionLevel: "L",
         margin: 1,
@@ -3345,6 +3364,60 @@ export function MemeEditor({
             </label>
           )}
         </details>
+        <MemeDeveloperTools
+          apiLogs={apiLogs}
+          batchSettings={{
+            textLayers,
+            strokes,
+            fontSizePercent,
+            transform,
+            effects: imageEffects,
+            outputFormat: resolvedImageOutputFormat,
+            imageOutputQuality,
+            colorCount: gifColorCount,
+            dither: gifDithering,
+            loopCount: gifOptions.loopCount,
+            ...(outputDimensions
+              ? { outputWidth: outputDimensions.width, outputHeight: outputDimensions.height }
+              : {}),
+          }}
+          fontSizePercent={fontSizePercent}
+          getShareUrl={() => {
+            const url = shareLink || createMemeShareUrl(getShareData());
+            setShareLink(url);
+            return url;
+          }}
+          getSourceBlob={getSourceBlob}
+          itemTitle={item?.title || uploadedBlob?.name || "Meme"}
+          onApplyCaption={(caption) => {
+            if (selectedText && selectedText.kind !== "image") {
+              updateTextLayer(selectedText.id, { text: caption });
+            }
+          }}
+          canApplyCaption={Boolean(selectedText && selectedText.kind !== "image")}
+          onFontLoaded={(fontFamily) => {
+            const label = fontFamily.replace(/^MiiMes /, "").replace(/ [\da-z]+$/, "");
+            setCustomFonts((current) => [...current.filter((entry) => entry.family !== fontFamily), {
+              family: fontFamily,
+              label,
+            }]);
+            if (selectedText) updateTextLayer(selectedText.id, { fontFamily });
+          }}
+          onOutput={(blob) => {
+            setOutputUrl(URL.createObjectURL(blob));
+            setOutputBlob(blob);
+            setGeneratedFavoriteItem(null);
+            setIsPreviewOpen(true);
+          }}
+          onUseUploadedFile={useUploadedFile}
+          outputBlob={outputBlob}
+          sourceName={item?.title || uploadedBlob?.name || "meme"}
+          sourceIsAnimated={Boolean(mediaInfo?.isGif)}
+          shareUrl={shareLink}
+          sourceUrl={sourceUrl}
+          textLayers={textLayers}
+          transform={transform}
+        />
         <MemeCollaboration
           settings={{
             textLayers,
@@ -3831,6 +3904,13 @@ export function MemeEditor({
                     <option key={value} value={value}>{label}</option>
                   ))}
                 </optgroup>
+                {customFonts.length > 0 && (
+                  <optgroup label="Session fonts">
+                    {customFonts.map(({ family, label }) => (
+                      <option key={family} value={family}>{label}</option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </label>}
             {selectedText.kind !== "image" && <button
