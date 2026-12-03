@@ -68,19 +68,26 @@ export function useAppController() {
   const [fileOpenError, setFileOpenError] = useState(sharedMeme.error);
   const [editorReturnHash, setEditorReturnHash] = useState("#/");
   const sharedHashRef = useRef(globalThis.location?.hash ?? "");
-  const [query, setQuery] = useState(route.query);
+  const [query, setQuery] = useState(route.draftQuery);
   const [submittedQuery, setSubmittedQuery] = useState(route.query);
-  const [kind, setKind] = useState(route.kind);
-  const [locale, setLocale] = useState(route.locale);
+  const [kind, setKindState] = useState(route.kind);
+  const [locale, setLocaleState] = useState(route.locale);
   const [providers, setProviders] = useState(route.providers);
   const [logs, setLogs] = useState([]);
-  const [apiAction, setApiAction] = useState("search");
-  const [apiQuery, setApiQuery] = useState("hello");
-  const [apiRunId, setApiRunId] = useState(0);
+  const [apiAction, setApiAction] = useState(route.apiAction);
+  const [apiQuery, setApiQuery] = useState(route.apiQuery);
+  const [apiRunId, setApiRunId] = useState(route.apiRunId);
   const [copied, setCopied] = useState(false);
   const [resultsLayout, setResultsLayout] = useState(route.resultsLayout);
-  const [paginationMode, setPaginationMode] = useState(route.paginationMode);
-  const [resultsPageIndex, setResultsPageIndex] = useState(0);
+  const [paginationMode, setPaginationModeState] = useState(route.paginationMode);
+  const [favoritesView, setFavoritesView] = useState(() => ({
+    favoritesQuery: route.favoritesQuery,
+    collectionFilter: route.collectionFilter,
+    tagFilter: route.tagFilter,
+    semanticSearch: route.semanticSearch,
+  }));
+  const [viewLinkFeedback, setViewLinkFeedback] = useState("");
+  const [resultsPageIndex, setResultsPageIndex] = useState(route.resultsPageIndex);
   const [similarityState, setSimilarityState] = useState({
     reference: null,
     results: [],
@@ -89,47 +96,79 @@ export function useAppController() {
     skipped: 0,
   });
   const similarityRequestRef = useRef(0);
-  const skipSearchRouteSyncRef = useRef(true);
+  const skipRouteSyncRef = useRef(true);
   const initialShareRecordedRef = useRef(false);
   const [recentSearchState, setRecentSearchState] = useState(loadRecentSearches);
   const { searches: recentSearches, error: recentSearchError } = recentSearchState;
 
+  function setKind(nextKind) {
+    setKindState(nextKind);
+    setResultsPageIndex(0);
+  }
+
+  function setLocale(nextLocale) {
+    setLocaleState(nextLocale);
+    setResultsPageIndex(0);
+  }
+
+  function setPaginationMode(nextMode) {
+    setPaginationModeState(nextMode);
+    setResultsPageIndex(0);
+  }
+
   useEffect(() => {
-    skipSearchRouteSyncRef.current = true;
-    if (route.page === "search") {
-      setQuery(route.query);
-      setSubmittedQuery(route.query);
-      setKind(route.kind);
-      setLocale(route.locale);
-      setProviders(route.providers);
-      setResultsLayout(route.resultsLayout);
-      setPaginationMode(route.paginationMode);
-    } else {
-      setQuery("");
-      setSubmittedQuery("");
-    }
+    skipRouteSyncRef.current = true;
+    setQuery(route.draftQuery);
+    setSubmittedQuery(route.query);
+    setKindState(route.kind);
+    setLocaleState(route.locale);
+    setProviders(route.providers);
+    setResultsLayout(route.resultsLayout);
+    setPaginationModeState(route.paginationMode);
+    setResultsPageIndex(route.resultsPageIndex);
+    setApiAction(route.apiAction);
+    setApiQuery(route.apiQuery);
+    setApiRunId(route.apiRunId);
+    setFavoritesView({
+      favoritesQuery: route.favoritesQuery,
+      collectionFilter: route.collectionFilter,
+      tagFilter: route.tagFilter,
+      semanticSearch: route.semanticSearch,
+    });
   }, [route]);
 
   useEffect(() => {
-    if (skipSearchRouteSyncRef.current) {
-      skipSearchRouteSyncRef.current = false;
+    if (skipRouteSyncRef.current) {
+      skipRouteSyncRef.current = false;
       return;
     }
-    if (route.page !== "search" || !submittedQuery) return;
-    navigate("search", {
-      query: submittedQuery,
+    if (route.page === "editor") return;
+    navigate(route.page, {
+      query: route.page === "search" ? submittedQuery : "",
+      draftQuery: route.page === "home" || route.page === "search" ? query : "",
       kind,
       locale,
       providers,
       resultsLayout,
       paginationMode,
+      resultsPageIndex,
+      ...favoritesView,
+      apiAction,
+      apiQuery,
+      apiRunId,
     }, { replace: true });
   }, [
+    apiAction,
+    apiQuery,
+    apiRunId,
+    favoritesView,
     kind,
     locale,
     navigate,
     paginationMode,
     providers,
+    query,
+    resultsPageIndex,
     resultsLayout,
     route.page,
     submittedQuery,
@@ -219,8 +258,23 @@ export function useAppController() {
   });
 
   useEffect(() => {
-    setResultsPageIndex(0);
-  }, [submittedQuery, kind, locale, providers]);
+    if ((page !== "home" && page !== "search") || paginationMode !== "paged") return;
+    const pageCount = mediaQuery.data?.pages?.length ?? 0;
+    if (resultsPageIndex < pageCount || mediaQuery.isFetchingNextPage) return;
+    if (mediaQuery.hasNextPage) {
+      void mediaQuery.fetchNextPage();
+    } else if (pageCount) {
+      setResultsPageIndex(pageCount - 1);
+    }
+  }, [
+    mediaQuery.data?.pages?.length,
+    mediaQuery.fetchNextPage,
+    mediaQuery.hasNextPage,
+    mediaQuery.isFetchingNextPage,
+    page,
+    paginationMode,
+    resultsPageIndex,
+  ]);
 
   function submitSearch(event) {
     event.preventDefault();
@@ -358,6 +412,7 @@ export function useAppController() {
   }
 
   function toggleProvider(provider) {
+    setResultsPageIndex(0);
     setProviders((current) =>
       current.includes(provider)
         ? current.filter((entry) => entry !== provider)
@@ -530,8 +585,20 @@ export function useAppController() {
     }
   }
 
+  async function copyCurrentViewLink() {
+    try {
+      if (typeof navigator.clipboard?.writeText !== "function") {
+        throw new Error("Clipboard access is unavailable in this browser.");
+      }
+      await navigator.clipboard.writeText(globalThis.location.href);
+      setViewLinkFeedback("Link copied. Paste it to reopen this view.");
+    } catch (cause) {
+      setViewLinkFeedback(`Link could not be copied. ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  }
+
   return {
-    page, query, setQuery, submittedQuery, kind, setKind, locale, setLocale,
+    page, route, query, setQuery, submittedQuery, kind, setKind, locale, setLocale,
     providers, logs, logRequest, mediaQuery, visibleResults, pagedResults,
     favorites, favoritesError, isFavorite, toggleFavorite,
     favoriteFonts, favoriteFontsError, toggleFavoriteFont, exportData, importData,
@@ -544,6 +611,7 @@ export function useAppController() {
     recentSearches, recentSearchError, clearRecentSearches,
     resultsLayout, setResultsLayout, paginationMode, setPaginationMode,
     resultsPageIndex, goToPreviousResultsPage, goToNextResultsPage, repeatHistorySearch,
+    favoritesView, setFavoritesView, copyCurrentViewLink, viewLinkFeedback,
     similarityState, findSimilar, clearSimilarResults,
     toggleProvider, runApi: () => setApiRunId((current) => current + 1),
     clearLogs: () => setLogs([]),

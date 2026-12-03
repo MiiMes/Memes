@@ -41,7 +41,7 @@ function App() {
 function MemeApp() {
   const { entries: history, error: historyError, recordHistory, clearHistory } = useHistory();
   const {
-    page, query, setQuery, submittedQuery, kind, setKind, locale, setLocale,
+    page, route, query, setQuery, submittedQuery, kind, setKind, locale, setLocale,
     providers, logs, logRequest, mediaQuery, visibleResults, pagedResults, trendingSearchTerms,
     trendingSearchErrors, visibleCategories, categoriesQuery, apiAction, setApiAction,
     apiQuery, setApiQuery, apiQueryResult, consoleRoute, consoleJson, copied,
@@ -54,6 +54,7 @@ function MemeApp() {
     recentSearches, recentSearchError, clearRecentSearches,
     resultsLayout, setResultsLayout, paginationMode, setPaginationMode,
     resultsPageIndex, goToPreviousResultsPage, goToNextResultsPage, repeatHistorySearch,
+    setFavoritesView, copyCurrentViewLink, viewLinkFeedback,
     similarityState, findSimilar, clearSimilarResults,
   } = useAppController();
   const isMediaPage = page === "home" || page === "search";
@@ -159,6 +160,18 @@ function MemeApp() {
           {historyError && page !== "history" && (
             <p className="favorites-storage-error" role="status">{historyError}</p>
           )}
+          {page !== "editor" && (
+            <div className="view-link-control">
+              <button
+                className="meme-editor-secondary"
+                type="button"
+                onClick={copyCurrentViewLink}
+              >
+                Copy link to this view
+              </button>
+              {viewLinkFeedback && <span role="status">{viewLinkFeedback}</span>}
+            </div>
+          )}
           {page === "api" ? (
             <ApiConsole
               action={apiAction}
@@ -228,6 +241,8 @@ function MemeApp() {
                 onOpenDraft={openDraftInEditor}
                 onExportData={exportData}
                 onImportData={importData}
+                route={route}
+                onViewStateChange={setFavoritesView}
               />
             </>
           ) : (

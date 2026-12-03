@@ -118,6 +118,8 @@ h1, h2, h3, p { margin-top: 0; }
 .results-pagination { display: grid; justify-items: center; gap: 9px; padding: 8px 0 20px; }
 .results-pagination-paged { display: flex; align-items: center; justify-content: center; gap: 12px; }
 .results-pagination span { color: #858387; font-size: 10px; text-align: center; }
+.view-link-control { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-bottom: 16px; }
+.view-link-control span { color: #77767a; font-size: 10px; }
 .provider-section-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
 .provider-section-heading .provider-dot { width: 10px; height: 10px; }
 .provider-section-heading h3 { margin: 0; font: 600 16px "Space Grotesk", sans-serif; }

@@ -19,6 +19,7 @@ test("search routes restore their query and selected view parameters", () => {
     providers: ["tenor", "giphy"],
     resultsLayout: "unified",
     paginationMode: "paged",
+    resultsPageIndex: 0,
   });
   assert.equal(
     hash,
@@ -27,11 +28,20 @@ test("search routes restore their query and selected view parameters", () => {
   assert.deepEqual(readRoute(hash), {
     page: "search",
     query: "cats & dogs",
+    draftQuery: "cats & dogs",
     kind: "sticker",
     locale: "en_GB",
     providers: ["tenor", "giphy"],
     resultsLayout: "unified",
     paginationMode: "paged",
+    resultsPageIndex: 0,
+    favoritesQuery: "",
+    collectionFilter: "",
+    tagFilter: "",
+    semanticSearch: false,
+    apiAction: "search",
+    apiQuery: "hello",
+    apiRunId: 0,
   });
 });
 
@@ -39,11 +49,20 @@ test("invalid search parameters fall back to supported defaults", () => {
   assert.deepEqual(readRoute("#/search?q=hello&kind=invalid&locale=xx_XX&providers=invalid&layout=invalid&pagination=invalid"), {
     page: "search",
     query: "hello",
+    draftQuery: "hello",
     kind: "gif",
     locale: "en_US",
     providers: ["giphy", "tenor", "klipy"],
     resultsLayout: "providers",
     paginationMode: "infinite",
+    resultsPageIndex: 0,
+    favoritesQuery: "",
+    collectionFilter: "",
+    tagFilter: "",
+    semanticSearch: false,
+    apiAction: "search",
+    apiQuery: "hello",
+    apiRunId: 0,
   });
 });
 
@@ -51,10 +70,77 @@ test("an explicitly empty provider selection stays empty", () => {
   assert.deepEqual(readRoute("#/search?q=hello&providers="), {
     page: "search",
     query: "hello",
+    draftQuery: "hello",
     kind: "gif",
     locale: "en_US",
     providers: [],
     resultsLayout: "providers",
     paginationMode: "infinite",
+    resultsPageIndex: 0,
+    favoritesQuery: "",
+    collectionFilter: "",
+    tagFilter: "",
+    semanticSearch: false,
+    apiAction: "search",
+    apiQuery: "hello",
+    apiRunId: 0,
   });
+});
+
+test("page-specific state round-trips for splash, explore, favorites, and API routes", () => {
+  const cases = [
+    [
+      "home",
+      { draftQuery: "not submitted", kind: "clip", locale: "en_GB", providers: ["giphy"] },
+      "#/?draft=not+submitted&kind=clip&locale=en_GB&providers=giphy",
+    ],
+    [
+      "explore",
+      { kind: "sticker", locale: "fr_FR", providers: ["tenor"] },
+      "#/explore?kind=sticker&locale=fr_FR&providers=tenor",
+    ],
+    [
+      "favorites",
+      {
+        favoritesQuery: "joy",
+        collectionFilter: "work & friends",
+        tagFilter: "lol",
+        semanticSearch: true,
+        locale: "en_GB",
+      },
+      "#/favorites?q=joy&locale=en_GB&collection=work+%26+friends&tag=lol&meaning=1",
+    ],
+    [
+      "api",
+      { apiAction: "search", apiQuery: "hello world", apiRunId: 1, kind: "sticker" },
+      "#/api?q=hello+world&run=1&kind=sticker",
+    ],
+  ];
+
+  for (const [page, state, expectedHash] of cases) {
+    const hash = buildRouteHash(page, state);
+    assert.equal(hash, expectedHash);
+    const route = readRoute(hash);
+    assert.equal(route.page, page);
+    if (state.draftQuery) assert.equal(route.draftQuery, state.draftQuery);
+    if (state.kind) assert.equal(route.kind, state.kind);
+    if (state.locale) assert.equal(route.locale, state.locale);
+    if (state.providers) assert.deepEqual(route.providers, state.providers);
+    if (state.favoritesQuery) assert.equal(route.favoritesQuery, state.favoritesQuery);
+    if (state.collectionFilter) assert.equal(route.collectionFilter, state.collectionFilter);
+    if (state.tagFilter) assert.equal(route.tagFilter, state.tagFilter);
+    if (state.semanticSearch) assert.equal(route.semanticSearch, true);
+    if (state.apiQuery) assert.equal(route.apiQuery, state.apiQuery);
+    if (state.apiRunId) assert.equal(route.apiRunId, state.apiRunId);
+  }
+});
+
+test("paged search links restore the selected results page", () => {
+  const hash = buildRouteHash("search", {
+    query: "cats",
+    paginationMode: "paged",
+    resultsPageIndex: 2,
+  });
+  assert.equal(hash, "#/search?q=cats&pagination=paged&resultPage=3");
+  assert.equal(readRoute(hash).resultsPageIndex, 2);
 });
