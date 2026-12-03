@@ -120,7 +120,7 @@ self.addEventListener("fetch", (event) => {
           console.error("Could not read cached provider search results.", cause);
           return null;
         })
-        .then((cached) => cached || updateResponse.then((response) =>
+        .then((cached) => cached?.ok ? cached : updateResponse.then((response) =>
           response || unavailableProviderResponse(),
         )),
     );

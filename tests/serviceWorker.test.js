@@ -74,3 +74,23 @@ test("cached provider results are served when the network request fails", async 
   assert.equal(response, cachedResponse);
   assert.equal(response.status, 200);
 });
+
+test("stale cached provider errors do not override a successful network response", async () => {
+  const cachedResponse = new Response('{"message":"Service unavailable"}', {
+    status: 503,
+    headers: { "content-type": "application/json" },
+  });
+  const networkResponse = new Response('{"data":[{"id":"fresh"}]}', {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+  const worker = createProviderWorker({
+    fetchImpl: async () => networkResponse,
+    cachedResponse,
+  });
+  const response = await worker.responsePromise;
+  await Promise.all(worker.pendingTasks);
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { data: [{ id: "fresh" }] });
+});
