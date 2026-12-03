@@ -7,13 +7,20 @@ import {
   TENOR_CONTENT_FILTERS,
 } from "../constants/appConstants.js";
 import { copyMediaToClipboard } from "../services/clipboard.js";
+import { buildMediaAltText, recognizeLocalImageText } from "../services/mediaAccessibility.js";
 import { useHistory } from "../hooks/useHistory.jsx";
 
 export function MediaSwitch({ kind, setKind }) {
   return (
     <div className="media-switch" role="group" aria-label="Media type">
       {MEDIA_TYPES.map(([value, label]) => (
-        <button className={kind === value ? "active" : ""} key={value} onClick={() => setKind(value)}>
+        <button
+          className={kind === value ? "active" : ""}
+          key={value}
+          type="button"
+          aria-pressed={kind === value}
+          onClick={() => setKind(value)}
+        >
           {label}
         </button>
       ))}
@@ -23,7 +30,7 @@ export function MediaSwitch({ kind, setKind }) {
 
 export function ProviderFilters({ providers, onToggle, className = "" }) {
   return (
-    <div className={`provider-filters ${className}`} aria-label="Content providers">
+    <div className={`provider-filters ${className}`} role="group" aria-label="Content providers">
       <span>SEARCH WITH</span>
       {PROVIDERS.map((provider) => (
         <label className={`provider-pill ${providers.includes(provider) ? "selected" : ""}`} key={provider}>
@@ -117,10 +124,27 @@ export function MediaCard({
 }) {
   const { recordHistory } = useHistory();
   const videoRef = useRef(null);
+  const ocrSequenceRef = useRef(0);
   const copyFeedbackTimer = useRef(null);
   const [muted, setMuted] = useState(true);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState(null);
+  const [recognizedText, setRecognizedText] = useState("");
+
+  useEffect(() => {
+    setRecognizedText("");
+    ocrSequenceRef.current += 1;
+  }, [item]);
+
+  async function recognizeImageText(event) {
+    const requestId = ocrSequenceRef.current;
+    try {
+      const text = await recognizeLocalImageText(event.currentTarget);
+      if (text && requestId === ocrSequenceRef.current) setRecognizedText(text);
+    } catch {
+      if (requestId === ocrSequenceRef.current) setRecognizedText("");
+    }
+  }
 
   useEffect(() => () => window.clearTimeout(copyFeedbackTimer.current), []);
 
@@ -212,8 +236,9 @@ export function MediaCard({
       ? (
         <img
           src={item.imageUrl}
-          alt={item.title}
+          alt={buildMediaAltText(item, recognizedText)}
           loading="lazy"
+          onLoad={recognizeImageText}
           onError={onImageError}
         />
       )

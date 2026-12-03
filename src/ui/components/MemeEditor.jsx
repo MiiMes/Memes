@@ -37,6 +37,8 @@ import {
   saveMemeMacro,
 } from "../services/memeMacros.js";
 import { removeImageBackground } from "../services/onDeviceAi.js";
+import { getRandomCaption } from "../services/searchAssist.js";
+import { translateUi } from "../services/uiLocalization.js";
 
 const EXPORT_PRESETS = {
   original: null,
@@ -168,7 +170,9 @@ function seekVideoElement(video, timeSeconds) {
 
 export function MemeEditor({
   item,
+  locale = "en_US",
   initialSettings = null,
+  initialCaption = null,
   initialFile = null,
   initialDraft = null,
   onClose,
@@ -294,7 +298,7 @@ export function MemeEditor({
   const autoSaveSequenceRef = useRef(0);
   const draftTitleRef = useRef(initialDraft?.title || item?.title || "");
   const draftSourceUrlRef = useRef(initialDraft?.sourceUrl || item?.imageUrl || "");
-  const draftRestoreAttemptedRef = useRef(Boolean(initialDraft || initialSettings || initialFile));
+  const draftRestoreAttemptedRef = useRef(Boolean(initialDraft || initialSettings || initialFile || initialCaption));
   const [variantCaptions, setVariantCaptions] = useState("");
   const [variantItems, setVariantItems] = useState([]);
   const [isGeneratingVariants, setIsGeneratingVariants] = useState(false);
@@ -722,12 +726,12 @@ export function MemeEditor({
   useEffect(() => {
     if (!draftsLoaded || draftRestoreAttemptedRef.current) return;
     draftRestoreAttemptedRef.current = true;
-    if (initialDraft || initialSettings || initialFile) return;
+    if (initialDraft || initialSettings || initialFile || initialCaption) return;
     const matchingDraft = item?.imageUrl
       ? drafts.find((draft) => draft.sourceUrl === item.imageUrl)
       : drafts[0];
     if (matchingDraft) loadDraft(matchingDraft);
-  }, [drafts, draftsLoaded, initialDraft, initialFile, initialSettings, item?.imageUrl]);
+  }, [drafts, draftsLoaded, initialCaption, initialDraft, initialFile, initialSettings, item?.imageUrl]);
 
   useEffect(() => {
     if (!initialSettings) return;
@@ -749,6 +753,19 @@ export function MemeEditor({
     setVideoOutputFormat(initialSettings.videoOutputFormat);
     invalidateOutput();
   }, [initialSettings]);
+
+  useEffect(() => {
+    if (!initialCaption || initialSettings || initialDraft) return;
+    const layers = [
+      { id: "top", label: "Top text", text: initialCaption.top, position: "top" },
+      { id: "bottom", label: "Bottom text", text: initialCaption.bottom, position: "bottom" },
+    ];
+    resetEditorHistory();
+    setTextLayers(layers);
+    setSelectedTextId("top");
+    setSelectedLayerIds(["top"]);
+    invalidateOutput();
+  }, [initialCaption, initialSettings, initialDraft]);
 
   useEffect(() => {
     setSelectedLayerIds((current) => {
@@ -3759,8 +3776,41 @@ export function MemeEditor({
                   maxLength={100}
                   placeholder="Type your caption"
                   disabled={isExporting}
+                  dir="auto"
                 />
               </label>
+            )}
+            {selectedText.kind !== "image" && (
+              <div className="meme-emoji-inserter" role="group" aria-label={translateUi(locale, "editor.emoji")}>
+                {["💀", "😭", "🙏", "🗿", "😂", "✨", "¯\\_(ツ)_/¯", "(╯°□°）╯︵ ┻━┻"].map((symbol) => (
+                  <button
+                    key={symbol}
+                    type="button"
+                    aria-label={`Insert ${symbol}`}
+                    onClick={() => updateTextLayer(selectedText.id, {
+                      text: `${selectedText.text}${selectedText.text ? " " : ""}${symbol}`,
+                    })}
+                    disabled={isExporting}
+                  >
+                    {symbol}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  title={translateUi(locale, "editor.randomCaption")}
+                  onClick={() => {
+                    const caption = getRandomCaption();
+                    setTextLayers((current) => current.map((layer) => ({
+                      ...layer,
+                      text: layer.id === "top" ? caption.top : layer.id === "bottom" ? caption.bottom : layer.text,
+                    })));
+                    invalidateOutput();
+                  }}
+                  disabled={isExporting}
+                >
+                  {translateUi(locale, "editor.randomCaption")}
+                </button>
+              </div>
             )}
             {selectedText.kind !== "image" && <label className="meme-editor-field">
               <span>Font</span>

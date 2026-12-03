@@ -13,8 +13,10 @@ import {
   decryptMemeShareToken,
   readMemeShareFromHash,
 } from "../services/memeShare.js";
+import { getSearchSuggestions } from "../services/searchAssist.js";
 
-const RECENT_SEARCHES_KEY = "memes:recent-searches:v1";
+const RECENT_SEARCHES_KEY = "memes:recent-searches:v2";
+const LEGACY_RECENT_SEARCHES_KEY = "memes:recent-searches:v1";
 
 function readEditorSourceFromHash() {
   const query = globalThis.location?.hash?.split("?").slice(1).join("?") ?? "";
@@ -38,17 +40,29 @@ function readEditorSourceFromHash() {
 
 function loadRecentSearches() {
   try {
-    const saved = globalThis.localStorage.getItem(RECENT_SEARCHES_KEY);
+    const saved = globalThis.localStorage.getItem(RECENT_SEARCHES_KEY) ??
+      globalThis.localStorage.getItem(LEGACY_RECENT_SEARCHES_KEY);
     const parsed = saved ? JSON.parse(saved) : [];
+    const searches = Array.isArray(parsed)
+      ? parsed.filter((term) => typeof term === "string").slice(0, 8)
+      : Array.isArray(parsed.searches)
+        ? parsed.searches.filter((term) => typeof term === "string").slice(0, 8)
+        : [];
+    const frequencies = !Array.isArray(parsed) && parsed.frequencies &&
+      typeof parsed.frequencies === "object" && !Array.isArray(parsed.frequencies)
+      ? Object.fromEntries(Object.entries(parsed.frequencies)
+        .filter(([term, count]) => typeof term === "string" && Number.isFinite(count) && count > 0)
+        .map(([term, count]) => [term, Math.floor(count)]))
+      : {};
     return {
-      searches: Array.isArray(parsed)
-        ? parsed.filter((term) => typeof term === "string").slice(0, 8)
-        : [],
+      searches,
+      frequencies,
       error: "",
     };
   } catch (cause) {
     return {
       searches: [],
+      frequencies: {},
       error: `Recent searches could not be loaded. ${cause instanceof Error ? cause.message : ""}`,
     };
   }
@@ -66,6 +80,7 @@ export function useAppController() {
   const [editorItem, setEditorItem] = useState(() =>
     sharedMeme.item ?? readEditorSourceFromHash(),
   );
+  const [editorInitialCaption, setEditorInitialCaption] = useState(null);
   const [editorSettings, setEditorSettings] = useState(sharedMeme.settings);
   const [encryptedShareToken, setEncryptedShareToken] = useState(sharedMeme.encryptedToken ?? "");
   const [editorFile, setEditorFile] = useState(null);
@@ -110,7 +125,11 @@ export function useAppController() {
   const skipRouteSyncRef = useRef(true);
   const initialShareRecordedRef = useRef(false);
   const [recentSearchState, setRecentSearchState] = useState(loadRecentSearches);
-  const { searches: recentSearches, error: recentSearchError } = recentSearchState;
+  const { searches: recentSearches, frequencies: searchFrequencies, error: recentSearchError } = recentSearchState;
+  const searchSuggestions = useMemo(
+    () => getSearchSuggestions(query, recentSearches, searchFrequencies),
+    [query, recentSearches, searchFrequencies],
+  );
 
   function setKind(nextKind) {
     setKindState(nextKind);
@@ -230,6 +249,7 @@ export function useAppController() {
       if (shared.item) recordHistory({ action: "shared", item: shared.item });
       setEditorItem(shared.item);
       setEditorSettings(shared.settings);
+      setEditorInitialCaption(null);
       setEncryptedShareToken(shared.encryptedToken ?? "");
       setEditorFile(null);
       setEditorDraft(null);
@@ -260,6 +280,7 @@ export function useAppController() {
     setFileOpenError("");
     setEditorItem(null);
     setEditorSettings(null);
+    setEditorInitialCaption(null);
     setEditorFile(file);
     setEditorDraft(null);
     setEditorReturnHash(page === "editor" ? "#/" : globalThis.location.hash || "#/");
@@ -464,16 +485,25 @@ export function useAppController() {
   function rememberSearch(term) {
     const normalized = term.trim().replace(/\s+/g, " ");
     if (!normalized) return;
+    const frequencyKey = normalized.toLocaleLowerCase();
     const nextSearches = [
       normalized,
       ...recentSearches.filter((entry) => entry.toLocaleLowerCase() !== normalized.toLocaleLowerCase()),
     ].slice(0, 8);
+    const frequencies = Object.fromEntries(nextSearches.map((entry) => {
+      const key = entry.toLocaleLowerCase();
+      return [key, (searchFrequencies[key] ?? 0) + Number(key === frequencyKey)];
+    }));
     try {
-      globalThis.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(nextSearches));
-      setRecentSearchState({ searches: nextSearches, error: "" });
+      globalThis.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify({
+        searches: nextSearches,
+        frequencies,
+      }));
+      setRecentSearchState({ searches: nextSearches, frequencies, error: "" });
     } catch (cause) {
       setRecentSearchState({
         searches: nextSearches,
+        frequencies,
         error: `Recent searches could not be saved. ${cause instanceof Error ? cause.message : ""}`,
       });
     }
@@ -482,18 +512,21 @@ export function useAppController() {
   function clearRecentSearches() {
     try {
       globalThis.localStorage.removeItem(RECENT_SEARCHES_KEY);
-      setRecentSearchState({ searches: [], error: "" });
+      globalThis.localStorage.removeItem(LEGACY_RECENT_SEARCHES_KEY);
+      setRecentSearchState({ searches: [], frequencies: {}, error: "" });
     } catch (cause) {
       setRecentSearchState({
         searches: recentSearches,
+        frequencies: searchFrequencies,
         error: `Recent searches could not be cleared. ${cause instanceof Error ? cause.message : ""}`,
       });
     }
   }
 
-  function openEditor(item) {
+  function openEditor(item, caption = null) {
     setEditorItem(item);
     setEditorSettings(null);
+    setEditorInitialCaption(caption);
     setEditorFile(null);
     setEditorDraft(null);
     setEditorReturnHash(page === "editor" ? "#/" : globalThis.location.hash || "#/");
@@ -503,6 +536,7 @@ export function useAppController() {
   function openDraftInEditor(draft) {
     setEditorItem(null);
     setEditorSettings(null);
+    setEditorInitialCaption(null);
     setEditorFile(null);
     setEditorDraft(draft);
     setEditorReturnHash(page === "editor" ? "#/favorites" : globalThis.location.hash || "#/");
@@ -511,6 +545,7 @@ export function useAppController() {
 
   function closeEditor() {
     setEditorSettings(null);
+    setEditorInitialCaption(null);
     setEditorFile(null);
     setEditorDraft(null);
     navigateToHash(editorReturnHash);
@@ -715,14 +750,14 @@ export function useAppController() {
     favorites, favoritesError, isFavorite, toggleFavorite,
     favoriteFonts, favoriteFontsError, toggleFavoriteFont, exportData, importData,
     collections, collectionsError, createCollection, updateFavorite,
-    editorItem, editorSettings, editorFile, editorDraft, fileOpenError,
+    editorItem, editorSettings, editorFile, editorDraft, editorInitialCaption, fileOpenError,
     encryptedShareToken, unlockEncryptedShare,
     openEditor, openDraftInEditor, closeEditor,
     trendingSearchTerms, trendingSearchErrors, visibleCategories, categoriesQuery,
     apiAction, setApiAction, apiQuery, setApiQuery, apiQueryResult,
     consoleRoute, consoleJson, copied, copyJson, submitSearch, submitEditorSearch,
     setEditorSearchEnabled, chooseSearch,
-    recentSearches, recentSearchError, clearRecentSearches,
+    recentSearches, searchSuggestions, recentSearchError, clearRecentSearches,
     resultsLayout, setResultsLayout, paginationMode, setPaginationMode,
     resultsPageIndex, goToPreviousResultsPage, goToNextResultsPage, repeatHistorySearch,
     favoritesView, setFavoritesView, copyCurrentViewLink, viewLinkFeedback,

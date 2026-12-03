@@ -90,6 +90,21 @@ chroma key with preview color sampling, image/video comparison stitching, and
 short-video sound-effect mixing. Comparison media and audio are local-only and
 are bundled in portable project files; share links do not include those assets.
 
+Accessibility and discovery tools include metadata-based generated media alt
+text, with local browser OCR text added when the native `TextDetector` API is
+available. Search supports `/` keyboard focus, arrow-key autocomplete, frequency-
+weighted local search history, internet-subculture synonym chips, and drag/drop
+reverse image matching against results already loaded in the browser and
+favorites (not a provider-wide image search). A random-meme picker opens a
+loaded result in the editor with a locally generated caption; emoji and
+kaomoji buttons are also available beside caption layers.
+English, Spanish, Arabic, Hebrew, Japanese, Chinese, and Russian navigation and
+search UI strings live in static JSON dictionaries, with English fallback.
+RTL locales set document direction and script-aware system font fallbacks are
+available in the editor. Appearance controls include 90s web, OLED dark, and
+cyberpunk themes plus approximate protanopia/deuteranopia display simulations;
+these previews are not a diagnostic or accessibility conformance test.
+
 Live collaboration uses manually exchanged WebRTC offers and answers. Once
 connected, peers can see each other's canvas cursor, chat over the encrypted
 data channel, react, synchronize canvas snapshots/undo-redo with deterministic
