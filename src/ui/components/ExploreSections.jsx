@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { PROVIDER_NAMES } from "../constants/appConstants.js";
 import { providerIsConfigured, requestProvider } from "../services/providerApi.js";
 import { reactionKey } from "../utils/searchTerms.js";
-import { MediaCard } from "./MediaComponents.jsx";
 
 export function ExploreSections({ providers, results, loading, kind, locale, logRequest, onSelect }) {
   if (loading) {
@@ -53,11 +52,12 @@ export function ExploreSections({ providers, results, loading, kind, locale, log
         </div>
       ))}
       {categories.length ? (
-        <div className="mosaic-grid">
-          {categories.map((category) => (
+        <div className="reaction-catalog">
+          {categories.map((category, index) => (
             <ExploreCategoryCard
               key={category.key}
               category={category}
+              index={index}
               kind={kind}
               locale={locale}
               logRequest={logRequest}
@@ -78,7 +78,7 @@ function providerCanSearch(provider, kind) {
   return true;
 }
 
-export function ExploreCategoryCard({ category, kind, locale, logRequest, onSelect }) {
+export function ExploreCategoryCard({ category, index, kind, locale, logRequest, onSelect }) {
   const tileRef = useRef(null);
   const [isVisible, setIsVisible] = useState(false);
   const [categoryPreviewFailed, setCategoryPreviewFailed] = useState(false);
@@ -131,24 +131,35 @@ export function ExploreCategoryCard({ category, kind, locale, logRequest, onSele
     ? categoryPreview
     : searchPreviewFailed ? "" : searchPreview;
 
+  const providerNames = category.providers.map((provider) => PROVIDER_NAMES[provider]).join(" + ");
+
   return (
-    <MediaCard
-      cardRef={tileRef}
-      item={{
-        id: category.key,
-        title: category.title,
-        imageUrl,
-        provider: category.providers[0],
-        providers: category.providers,
-        kind,
-      }}
-      onSelect={onSelect}
-      copyOnClick={Boolean(imageUrl)}
-      overlayAlwaysVisible
-      onImageError={() => {
-        if (hasCategoryPreview) setCategoryPreviewFailed(true);
-        else setSearchPreviewFailed(true);
-      }}
-    />
+    <button
+      ref={tileRef}
+      className="reaction-tile explore-category-tile"
+      type="button"
+      onClick={onSelect}
+      aria-label={`Browse ${category.title} on ${providerNames}`}
+    >
+      <span className={`reaction-tile-art hue-${index % 6}`}>
+        {imageUrl ? (
+          <img
+            src={imageUrl}
+            alt=""
+            loading="lazy"
+            onError={() => {
+              if (hasCategoryPreview) setCategoryPreviewFailed(true);
+              else setSearchPreviewFailed(true);
+            }}
+          />
+        ) : (
+          <span aria-hidden="true">{["✦", "☺", "♥", "✳", "☁", "✧"][index % 6]}</span>
+        )}
+        {previewQuery.isFetching && !imageUrl && <span className="reaction-preview-loader" />}
+        <span className="reaction-tile-arrow" aria-hidden="true">↗</span>
+      </span>
+      <span className="reaction-tile-name">{category.title}</span>
+      <span className="reaction-tile-sources">{providerNames}</span>
+    </button>
   );
 }
