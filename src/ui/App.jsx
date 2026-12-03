@@ -51,15 +51,18 @@ function MemeApp() {
     resultsPageIndex, goToPreviousResultsPage, goToNextResultsPage,
     similarityState, findSimilar, clearSimilarResults,
   } = useAppController();
-  const pageHeading = page === "explore"
-    ? "Explore"
-    : page === "reactions"
-      ? "Reaction GIFs"
-      : page === "favorites"
-        ? "Favorites"
-        : page === "editor"
-          ? "Meme editor"
-        : "API console";
+  const isMediaPage = page === "home" || page === "search";
+  const pageHeading = page === "search"
+    ? `Results for “${submittedQuery}”`
+    : page === "explore"
+      ? "Explore"
+      : page === "reactions"
+        ? "Reaction GIFs"
+        : page === "favorites"
+          ? "Favorites"
+          : page === "editor"
+            ? "Meme editor"
+            : "API console";
 
   return (
     <div className="app-shell">
@@ -93,17 +96,19 @@ function MemeApp() {
             <p className="hero-copy">
               {page === "home"
                 ? "The perfect GIF is out there. Let's find it."
-                : page === "explore"
-                  ? "A whole world of moods, moments, and memes."
-                  : page === "reactions"
-                    ? "Every feeling has a GIF. Find yours."
-                    : page === "favorites"
-                      ? "Your favorite GIFs, all in one place."
-                    : page === "editor"
-                      ? "Add captions to a GIF and export your animated meme."
-                    : "Run provider requests and inspect JSON, status, and timing."}
+                : page === "search"
+                  ? "Your search, across the providers you selected."
+                  : page === "explore"
+                    ? "A whole world of moods, moments, and memes."
+                    : page === "reactions"
+                      ? "Every feeling has a GIF. Find yours."
+                      : page === "favorites"
+                        ? "Your favorite GIFs, all in one place."
+                        : page === "editor"
+                          ? "Add captions to a GIF and export your animated meme."
+                          : "Run provider requests and inspect JSON, status, and timing."}
             </p>
-            {page === "home" && (
+            {isMediaPage && (
               <>
                 <form className="search-form" onSubmit={submitSearch}>
                   <span className="search-icon" aria-hidden="true">⌕</span>
@@ -219,10 +224,12 @@ function MemeApp() {
                   <h2>
                     {page === "home"
                       ? submittedQuery ? `Results for “${submittedQuery}”` : "Trending now"
-                      : page === "explore" ? "Find your thing" : "Browse reactions"}
+                      : page === "search"
+                        ? `Results for “${submittedQuery}”`
+                        : page === "explore" ? "Find your thing" : "Browse reactions"}
                   </h2>
                 </div>
-                {page === "home" && (
+                {isMediaPage && (
                   <div className="results-view-controls">
                     {submittedQuery && (
                       <div className="results-layout-toggle" role="group" aria-label="Results layout">
@@ -264,11 +271,11 @@ function MemeApp() {
                     </div>
                   </div>
                 )}
-                {(page === "home" || page === "explore") && (
+                {(isMediaPage || page === "explore") && (
                   <MediaSwitch kind={kind} setKind={setKind} />
                 )}
               </div>
-              {page !== "home" && (
+              {page !== "home" && page !== "search" && (
                 <ProviderFilters
                   providers={providers}
                   onToggle={toggleProvider}
@@ -281,8 +288,7 @@ function MemeApp() {
                   results={visibleCategories}
                   loading={categoriesQuery.isPending}
                   onSelect={(term) => {
-                    setKind("gif");
-                    chooseSearch(term);
+                    chooseSearch(term, undefined, "gif");
                   }}
                   locale={locale}
                   logRequest={logRequest}

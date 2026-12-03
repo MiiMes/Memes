@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  PROVIDERS,
   TRENDING_SEARCH_PROVIDERS,
 } from "../constants/appConstants.js";
 import { getLogicalRoute } from "../utils/routes.js";
@@ -51,7 +50,7 @@ function loadRecentSearches() {
 }
 
 export function useAppController() {
-  const { page, navigate } = useHashRoute();
+  const { page, route, navigate, navigateToHash } = useHashRoute();
   const [sharedMeme] = useState(readMemeShareFromHash);
   const {
     favorites, favoritesError, isFavorite, toggleFavorite,
@@ -65,20 +64,20 @@ export function useAppController() {
   const [editorFile, setEditorFile] = useState(null);
   const [editorDraft, setEditorDraft] = useState(null);
   const [fileOpenError, setFileOpenError] = useState(sharedMeme.error);
-  const [editorReturnPage, setEditorReturnPage] = useState("home");
+  const [editorReturnHash, setEditorReturnHash] = useState("#/");
   const sharedHashRef = useRef(globalThis.location?.hash ?? "");
-  const [query, setQuery] = useState("");
-  const [submittedQuery, setSubmittedQuery] = useState("");
-  const [kind, setKind] = useState("gif");
-  const [locale, setLocale] = useState("en_US");
-  const [providers, setProviders] = useState([...PROVIDERS]);
+  const [query, setQuery] = useState(route.query);
+  const [submittedQuery, setSubmittedQuery] = useState(route.query);
+  const [kind, setKind] = useState(route.kind);
+  const [locale, setLocale] = useState(route.locale);
+  const [providers, setProviders] = useState(route.providers);
   const [logs, setLogs] = useState([]);
   const [apiAction, setApiAction] = useState("search");
   const [apiQuery, setApiQuery] = useState("hello");
   const [apiRunId, setApiRunId] = useState(0);
   const [copied, setCopied] = useState(false);
-  const [resultsLayout, setResultsLayout] = useState("providers");
-  const [paginationMode, setPaginationMode] = useState("infinite");
+  const [resultsLayout, setResultsLayout] = useState(route.resultsLayout);
+  const [paginationMode, setPaginationMode] = useState(route.paginationMode);
   const [resultsPageIndex, setResultsPageIndex] = useState(0);
   const [similarityState, setSimilarityState] = useState({
     reference: null,
@@ -88,8 +87,50 @@ export function useAppController() {
     skipped: 0,
   });
   const similarityRequestRef = useRef(0);
+  const skipSearchRouteSyncRef = useRef(true);
   const [recentSearchState, setRecentSearchState] = useState(loadRecentSearches);
   const { searches: recentSearches, error: recentSearchError } = recentSearchState;
+
+  useEffect(() => {
+    skipSearchRouteSyncRef.current = true;
+    if (route.page === "search") {
+      setQuery(route.query);
+      setSubmittedQuery(route.query);
+      setKind(route.kind);
+      setLocale(route.locale);
+      setProviders(route.providers);
+      setResultsLayout(route.resultsLayout);
+      setPaginationMode(route.paginationMode);
+    } else {
+      setQuery("");
+      setSubmittedQuery("");
+    }
+  }, [route]);
+
+  useEffect(() => {
+    if (skipSearchRouteSyncRef.current) {
+      skipSearchRouteSyncRef.current = false;
+      return;
+    }
+    if (route.page !== "search" || !submittedQuery) return;
+    navigate("search", {
+      query: submittedQuery,
+      kind,
+      locale,
+      providers,
+      resultsLayout,
+      paginationMode,
+    }, { replace: true });
+  }, [
+    kind,
+    locale,
+    navigate,
+    paginationMode,
+    providers,
+    resultsLayout,
+    route.page,
+    submittedQuery,
+  ]);
 
   useEffect(() => {
     function handleSharedHash() {
@@ -103,7 +144,7 @@ export function useAppController() {
       setEditorFile(null);
       setEditorDraft(null);
       setFileOpenError(shared.error);
-      setEditorReturnPage("home");
+      setEditorReturnHash("#/");
     }
     globalThis.addEventListener("hashchange", handleSharedHash);
     return () => globalThis.removeEventListener("hashchange", handleSharedHash);
@@ -115,7 +156,7 @@ export function useAppController() {
     setEditorSettings(null);
     setEditorFile(file);
     setEditorDraft(null);
-    setEditorReturnPage(page === "editor" ? "home" : page);
+    setEditorReturnHash(page === "editor" ? "#/" : globalThis.location.hash || "#/");
     navigate("editor");
   }, [navigate, page]);
 
@@ -174,17 +215,29 @@ export function useAppController() {
     event.preventDefault();
     const term = query.trim();
     if (term) {
-      setSubmittedQuery(term);
       rememberSearch(term);
+      navigate("search", {
+        query: term,
+        kind,
+        locale,
+        providers,
+        resultsLayout,
+        paginationMode,
+      });
     }
   }
 
-  function chooseSearch(term, provider) {
-    if (provider) setProviders([provider]);
-    setQuery(term);
-    setSubmittedQuery(term);
+  function chooseSearch(term, provider, searchKind = kind) {
+    const selectedProviders = provider ? [provider] : providers;
     rememberSearch(term);
-    navigate("home");
+    navigate("search", {
+      query: term,
+      kind: searchKind,
+      locale,
+      providers: selectedProviders,
+      resultsLayout,
+      paginationMode,
+    });
   }
 
   function rememberSearch(term) {
@@ -222,7 +275,7 @@ export function useAppController() {
     setEditorSettings(null);
     setEditorFile(null);
     setEditorDraft(null);
-    setEditorReturnPage(page === "editor" ? "home" : page);
+    setEditorReturnHash(page === "editor" ? "#/" : globalThis.location.hash || "#/");
     navigate("editor");
   }
 
@@ -231,7 +284,7 @@ export function useAppController() {
     setEditorSettings(null);
     setEditorFile(null);
     setEditorDraft(draft);
-    setEditorReturnPage(page === "editor" ? "favorites" : page);
+    setEditorReturnHash(page === "editor" ? "#/favorites" : globalThis.location.hash || "#/");
     navigate("editor");
   }
 
@@ -239,7 +292,7 @@ export function useAppController() {
     setEditorSettings(null);
     setEditorFile(null);
     setEditorDraft(null);
-    navigate(editorReturnPage);
+    navigateToHash(editorReturnHash);
   }
 
   function toggleProvider(provider) {

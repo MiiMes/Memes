@@ -53,7 +53,7 @@ export function useProviderQueries({
       }
       return Object.keys(nextCursors).length ? nextCursors : undefined;
     },
-    enabled: page === "home",
+    enabled: page === "home" || page === "search",
   });
   const trendingQuery = useQuery({
     queryKey: ["trending-searches", locale],
