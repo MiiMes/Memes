@@ -187,3 +187,11 @@ export async function copyPngToClipboard(blob) {
   }
   await clipboard.write([new ClipboardItemConstructor({ "image/png": blob })]);
 }
+
+export async function copyImageToClipboard(blob) {
+  if (!blob?.type.startsWith("image/")) {
+    throw new Error("Choose an image to copy to the clipboard.");
+  }
+  const pngBlob = blob.type === "image/png" ? blob : await createStaticPng(blob);
+  await copyPngToClipboard(pngBlob);
+}

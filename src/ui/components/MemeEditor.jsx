@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { copyAnimatedGifToClipboard, copyPngToClipboard } from "../services/clipboard.js";
+import {
+  copyAnimatedGifToClipboard,
+  copyImageToClipboard,
+  copyPngToClipboard,
+} from "../services/clipboard.js";
 import { createExportPack } from "../services/exportPack.js";
 import { deleteMemeDraft, readMemeDrafts, saveMemeDraft } from "../services/favorites.js";
 import { MEME_FONTS } from "../constants/memeFonts.js";
@@ -70,6 +74,8 @@ function getMediaDimensions(media) {
 
 function getOutputExtension(blob) {
   if (blob?.type === "image/gif") return "gif";
+  if (blob?.type === "image/jpeg") return "jpg";
+  if (blob?.type === "image/webp") return "webp";
   if (blob?.type === "video/mp4") return "mp4";
   if (blob?.type.startsWith("video/")) return "webm";
   return "png";
@@ -129,6 +135,12 @@ export function MemeEditor({
   const [mediaInfoError, setMediaInfoError] = useState("");
   const [outputPreset, setOutputPreset] = useState("original");
   const [videoOutputFormat, setVideoOutputFormat] = useState("gif");
+  const [imageOutputFormat, setImageOutputFormat] = useState(
+    initialSettings?.imageOutputFormat ?? initialDraft?.imageOutputFormat ?? "auto",
+  );
+  const [imageOutputQuality, setImageOutputQuality] = useState(
+    initialSettings?.imageOutputQuality ?? initialDraft?.imageOutputQuality ?? 0.9,
+  );
   const [strokes, setStrokes] = useState([]);
   const [isDrawing, setIsDrawing] = useState(false);
   const [drawingColor, setDrawingColor] = useState("#ff765f");
@@ -156,6 +168,7 @@ export function MemeEditor({
   const [uploadedUrl, setUploadedUrl] = useState("");
   const [outputActionFeedback, setOutputActionFeedback] = useState("");
   const [drafts, setDrafts] = useState([]);
+  const [draftsLoaded, setDraftsLoaded] = useState(false);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [draftFeedback, setDraftFeedback] = useState("");
   const [projectFeedback, setProjectFeedback] = useState("");
@@ -166,6 +179,8 @@ export function MemeEditor({
   const autoDraftIdRef = useRef(initialDraft?.id ?? null);
   const autoSaveSequenceRef = useRef(0);
   const draftTitleRef = useRef(initialDraft?.title || item?.title || "");
+  const draftSourceUrlRef = useRef(initialDraft?.sourceUrl || item?.imageUrl || "");
+  const draftRestoreAttemptedRef = useRef(Boolean(initialDraft || initialSettings || initialFile));
   const [variantCaptions, setVariantCaptions] = useState("");
   const [variantItems, setVariantItems] = useState([]);
   const [isGeneratingVariants, setIsGeneratingVariants] = useState(false);
@@ -182,6 +197,7 @@ export function MemeEditor({
   const previewImageRef = useRef(null);
   const captionCanvasRef = useRef(null);
   const pointerActionRef = useRef(null);
+  const copyShortcutRef = useRef(null);
   const sourceUrl = uploadedUrl || item?.imageUrl || "";
   const selectedText = textLayers.find((layer) => layer.id === selectedTextId);
   const outputDimensions = EXPORT_PRESETS[outputPreset];
@@ -191,21 +207,32 @@ export function MemeEditor({
   const selectedDurationMs = mediaInfo?.isGif || mediaInfo?.isVideo
     ? Math.max(20, timeline.endMs - timeline.startMs)
     : 0;
+  const resolvedImageOutputFormat = imageOutputFormat === "auto"
+    ? mediaInfo?.isGif ? "image/gif" : "image/png"
+    : imageOutputFormat === "image/gif" && !mediaInfo?.isGif
+      ? "image/png"
+      : imageOutputFormat;
+  const selectedOutputFormat = mediaInfo?.isVideo
+    ? videoOutputFormat
+    : resolvedImageOutputFormat;
   const selectedExportLabel = mediaInfo?.isVideo
     ? videoOutputFormat === "gif" ? "GIF" : videoOutputFormat.toUpperCase()
-    : "image";
+    : resolvedImageOutputFormat.split("/")[1]?.toUpperCase() ?? "image";
   const formatTime = (milliseconds) => `${(milliseconds / 1000).toFixed(1)}s`;
 
   function createDraftRecord(sourceBlob, id) {
     return {
       id,
       title: draftTitleRef.current || uploadedBlob?.name || item?.title || "Untitled meme",
+      sourceUrl: draftSourceUrlRef.current,
       sourceBlob,
       textLayers,
       strokes,
       fontSizePercent,
       transform,
       effects: imageEffects,
+      imageOutputFormat: resolvedImageOutputFormat,
+      imageOutputQuality,
       timeline,
       outputPreset,
       gifColorCount,
@@ -219,6 +246,7 @@ export function MemeEditor({
     let active = true;
     readMemeDrafts().then((savedDrafts) => {
       if (active) {
+        setDraftsLoaded(true);
         setDrafts((current) => {
           const currentIds = new Set(current.map((draft) => draft.id));
           return [
@@ -229,6 +257,7 @@ export function MemeEditor({
       }
     }).catch((cause) => {
       if (active) {
+        setDraftsLoaded(true);
         setDraftFeedback(`Drafts could not be loaded. ${cause instanceof Error ? cause.message : String(cause)}`);
       }
     });
@@ -236,6 +265,16 @@ export function MemeEditor({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!draftsLoaded || draftRestoreAttemptedRef.current) return;
+    draftRestoreAttemptedRef.current = true;
+    if (initialDraft || initialSettings || initialFile) return;
+    const matchingDraft = item?.imageUrl
+      ? drafts.find((draft) => draft.sourceUrl === item.imageUrl)
+      : drafts[0];
+    if (matchingDraft) loadDraft(matchingDraft);
+  }, [drafts, draftsLoaded, initialDraft, initialFile, initialSettings, item?.imageUrl]);
 
   useEffect(() => {
     if (!initialSettings) return;
@@ -249,6 +288,8 @@ export function MemeEditor({
     setOutputPreset(initialSettings.outputPreset);
     setGifColorCount(initialSettings.gifColorCount);
     setGifDithering(initialSettings.gifDithering);
+    setImageOutputFormat(initialSettings.imageOutputFormat ?? "auto");
+    setImageOutputQuality(initialSettings.imageOutputQuality ?? 0.9);
     setVideoOutputFormat(initialSettings.videoOutputFormat);
     invalidateOutput();
   }, [initialSettings]);
@@ -319,6 +360,8 @@ export function MemeEditor({
   }, [
     fontSizePercent,
     imageEffects,
+    imageOutputFormat,
+    imageOutputQuality,
     gifColorCount,
     gifDithering,
     mediaInfo,
@@ -335,6 +378,20 @@ export function MemeEditor({
   useEffect(() => {
     setPreviewTimeMs((current) => Math.min(current, selectedDurationMs));
   }, [selectedDurationMs]);
+
+  useEffect(() => {
+    function handleCopyShortcut(event) {
+      if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.shiftKey ||
+        event.key.toLowerCase() !== "c") return;
+      if (event.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
+      if (!copyShortcutRef.current) return;
+      event.preventDefault();
+      void copyShortcutRef.current();
+    }
+
+    globalThis.addEventListener("keydown", handleCopyShortcut);
+    return () => globalThis.removeEventListener("keydown", handleCopyShortcut);
+  }, []);
 
   useEffect(() => {
     if (!outputUrl) return undefined;
@@ -503,6 +560,8 @@ export function MemeEditor({
     setOutputPreset(settings.outputPreset);
     setGifColorCount(settings.gifColorCount);
     setGifDithering(settings.gifDithering);
+    setImageOutputFormat(settings.imageOutputFormat ?? "auto");
+    setImageOutputQuality(settings.imageOutputQuality ?? 0.9);
     setVideoOutputFormat(settings.videoOutputFormat);
     invalidateOutput();
   }
@@ -841,11 +900,13 @@ export function MemeEditor({
     }
 
     autoDraftIdRef.current = null;
+    draftSourceUrlRef.current = "";
     draftTitleRef.current = file.name || item?.title || "Untitled meme";
     setUploadedBlob(file);
     setUploadedUrl(URL.createObjectURL(file));
     setTimeline({ startMs: 0, endMs: 0, speed: 1, reverse: false });
     setVideoOutputFormat("gif");
+    setImageOutputFormat("auto");
     setVariantItems([]);
     setOutputUrl("");
     setOutputBlob(null);
@@ -922,6 +983,7 @@ export function MemeEditor({
       const project = await readMemeProject(file);
       const { settings } = project;
       autoDraftIdRef.current = null;
+      draftSourceUrlRef.current = "";
       draftTitleRef.current = project.sourceName || file.name || "Untitled meme";
       setUploadedBlob(project.sourceBlob);
       setUploadedUrl(URL.createObjectURL(project.sourceBlob));
@@ -937,6 +999,8 @@ export function MemeEditor({
         ? Number(settings.gifColorCount)
         : 256);
       setGifDithering(Boolean(settings.gifDithering));
+      setImageOutputFormat(settings.imageOutputFormat ?? "auto");
+      setImageOutputQuality(settings.imageOutputQuality ?? 0.9);
       setVideoOutputFormat(["webm", "mp4"].includes(settings.videoOutputFormat)
         ? settings.videoOutputFormat
         : "gif");
@@ -1035,7 +1099,8 @@ export function MemeEditor({
             : {}),
           colorCount: gifColorCount,
           dither: gifDithering,
-          outputFormat: videoOutputFormat,
+          outputFormat: selectedOutputFormat,
+          imageOutputQuality,
         });
         generated.push({ caption, blob, url: URL.createObjectURL(blob) });
       }
@@ -1168,6 +1233,7 @@ export function MemeEditor({
   function loadDraft(draft) {
     autoDraftIdRef.current = draft.id;
     draftTitleRef.current = draft.title;
+    draftSourceUrlRef.current = draft.sourceUrl || "";
     setUploadedBlob(draft.sourceBlob);
     setUploadedUrl(URL.createObjectURL(draft.sourceBlob));
     setTextLayers(draft.textLayers);
@@ -1180,6 +1246,8 @@ export function MemeEditor({
     setOutputPreset(draft.outputPreset ?? "original");
     setGifColorCount(draft.gifColorCount);
     setGifDithering(draft.gifDithering);
+    setImageOutputFormat(draft.imageOutputFormat ?? "auto");
+    setImageOutputQuality(draft.imageOutputQuality ?? 0.9);
     setVideoOutputFormat(["webm", "mp4"].includes(draft.videoOutputFormat)
       ? draft.videoOutputFormat
       : "gif");
@@ -1228,7 +1296,8 @@ export function MemeEditor({
           : {}),
         colorCount: gifColorCount,
         dither: gifDithering,
-        outputFormat: videoOutputFormat,
+        outputFormat: selectedOutputFormat,
+        imageOutputQuality,
       });
       setOutputUrl(URL.createObjectURL(blob));
       setOutputBlob(blob);
@@ -1267,7 +1336,8 @@ export function MemeEditor({
         reverse: timeline.reverse,
         colorCount: gifColorCount,
         dither: gifDithering,
-        outputFormat: videoOutputFormat,
+        outputFormat: selectedOutputFormat,
+        imageOutputQuality,
       };
       const presets = [
         ["square", 512, 512],
@@ -1294,6 +1364,8 @@ export function MemeEditor({
         outputPreset,
         gifColorCount,
         gifDithering,
+        imageOutputFormat: resolvedImageOutputFormat,
+        imageOutputQuality,
         videoOutputFormat,
       });
       entries.push({ name: "meme-project.meme", blob: projectBlob });
@@ -1321,12 +1393,12 @@ export function MemeEditor({
   }
 
   async function copyMeme() {
-    if (!outputBlob || !["image/gif", "image/png"].includes(outputBlob.type)) return;
+    if (!outputBlob || !outputBlob.type.startsWith("image/")) return;
     setIsCopying(true);
     setCopyFeedback(null);
     try {
       if (outputBlob.type === "image/gif") await copyAnimatedGifToClipboard(outputBlob);
-      else await copyPngToClipboard(outputBlob);
+      else await copyImageToClipboard(outputBlob);
       setCopyFeedback({
         tone: "success",
         message: outputBlob.type === "image/gif"
@@ -1340,6 +1412,66 @@ export function MemeEditor({
       setIsCopying(false);
     }
   }
+
+  async function copyCurrentMeme() {
+    if (outputBlob?.type.startsWith("image/")) {
+      await copyMeme();
+      return;
+    }
+    const media = previewImageRef.current;
+    const { width: sourceWidth, height: sourceHeight } = getMediaDimensions(media);
+    if (!mediaInfo || !media || !sourceWidth || !sourceHeight) {
+      setCopyFeedback({
+        tone: "error",
+        message: "Wait for the current meme preview to finish loading before copying.",
+      });
+      return;
+    }
+    setIsCopying(true);
+    setCopyFeedback(null);
+    try {
+      const dimensions = outputDimensions ?? (mediaInfo.isVideo
+        ? getVideoOutputDimensions(sourceWidth, sourceHeight)
+        : { width: sourceWidth, height: sourceHeight });
+      const canvas = globalThis.document.createElement("canvas");
+      canvas.width = dimensions.width;
+      canvas.height = dimensions.height;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("This browser could not render the meme for clipboard copy.");
+      drawTransformedSource(context, media, canvas.width, canvas.height, transform, imageEffects);
+      drawMemeOverlays(
+        context,
+        textLayers,
+        strokes,
+        canvas.width,
+        canvas.height,
+        fontSizePercent,
+        mediaInfo.isVideo
+          ? Math.max(0, media.currentTime * 1000 - timeline.startMs)
+          : previewTimeMs,
+      );
+      const pngBlob = await new Promise((resolve, reject) => {
+        canvas.toBlob((blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error("The current meme could not be rendered as an image."));
+        }, "image/png");
+      });
+      await copyPngToClipboard(pngBlob);
+      setCopyFeedback({
+        tone: "success",
+        message: "Rendered meme copied. Paste it into your target app.",
+      });
+    } catch (cause) {
+      setCopyFeedback({
+        tone: "error",
+        message: cause instanceof Error ? cause.message : String(cause),
+      });
+    } finally {
+      setIsCopying(false);
+    }
+  }
+
+  copyShortcutRef.current = copyCurrentMeme;
 
   function downloadMeme() {
     if (!outputBlob) return;
@@ -1435,6 +1567,8 @@ export function MemeEditor({
           outputPreset,
           gifColorCount,
           gifDithering,
+          imageOutputFormat: resolvedImageOutputFormat,
+          imageOutputQuality,
           videoOutputFormat,
         },
       });
@@ -1751,6 +1885,8 @@ export function MemeEditor({
             outputPreset,
             gifColorCount,
             gifDithering,
+            imageOutputFormat: resolvedImageOutputFormat,
+            imageOutputQuality,
             videoOutputFormat,
           }}
           onReceiveSettings={applyCollaboratorSettings}
@@ -2380,6 +2516,45 @@ export function MemeEditor({
         </div>
         <div className="meme-editor-export-preset">
           <strong>Export format</strong>
+          {!mediaInfo?.isVideo && (
+            <>
+              <label className="meme-editor-field">
+                <span>Image file format</span>
+                <select
+                  value={resolvedImageOutputFormat}
+                  onChange={(event) => {
+                    setImageOutputFormat(event.target.value);
+                    invalidateOutput();
+                  }}
+                >
+                  {mediaInfo?.isGif && <option value="image/gif">Animated GIF</option>}
+                  <option value="image/png">PNG · crisp text</option>
+                  <option value="image/webp">WebP · smaller file</option>
+                  <option value="image/jpeg">JPEG · broad compatibility</option>
+                </select>
+              </label>
+              {["image/webp", "image/jpeg"].includes(resolvedImageOutputFormat) && (
+                <label className="meme-editor-field">
+                  <span>Image quality · {Math.round(imageOutputQuality * 100)}%</span>
+                  <input
+                    type="range"
+                    min="0.5"
+                    max="1"
+                    step="0.05"
+                    value={imageOutputQuality}
+                    onChange={(event) => {
+                      setImageOutputQuality(Number(event.target.value));
+                      invalidateOutput();
+                    }}
+                  />
+                </label>
+              )}
+              {mediaInfo?.isGif && resolvedImageOutputFormat !== "image/gif" && (
+                <small>PNG, WebP, and JPEG exports use the current GIF frame. Animated exports remain GIF.</small>
+              )}
+              <small>WebP, PNG, and JPEG are still-image exports; animated media remains GIF or video.</small>
+            </>
+          )}
           {mediaInfo?.isVideo && (
             <>
               <label className="meme-editor-field">
@@ -2501,7 +2676,7 @@ export function MemeEditor({
           >
             {isExportingPack ? "Building platform pack…" : "Export platform pack"}
           </button>
-          {["image/gif", "image/png"].includes(outputBlob?.type) && (
+          {outputBlob?.type.startsWith("image/") && (
             <button
               className="meme-editor-secondary"
               type="button"
@@ -2538,9 +2713,12 @@ export function MemeEditor({
                   ? "Animated GIF"
                   : outputBlob.type.startsWith("video/")
                     ? `${getOutputExtension(outputBlob).toUpperCase()} video`
-                    : "PNG image"
+                    : `${getOutputExtension(outputBlob).toUpperCase()} image`
               }
             </p>
+            {outputBlob.type.startsWith("image/") && (
+              <small>Tip: press Ctrl+C or Cmd+C to copy the rendered image.</small>
+            )}
           </>
         )}
         {outputActionFeedback && <p className="meme-editor-copy-feedback" role="status">{outputActionFeedback}</p>}
@@ -2613,7 +2791,7 @@ export function MemeEditor({
                       ? `${getOutputExtension(outputBlob).toUpperCase()} video has no audio. Download or share the edited clip.`
                       : "Copy, download, or share your edited image."}
                 </p>
-                {["image/gif", "image/png"].includes(outputBlob?.type) && (
+                {outputBlob?.type.startsWith("image/") && (
                   <button
                     className="meme-editor-primary meme-editor-dialog-copy"
                     type="button"

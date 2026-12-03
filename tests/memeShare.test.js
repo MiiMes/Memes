@@ -27,6 +27,8 @@ const settings = {
   gifColorCount: 192,
   gifDithering: true,
   videoOutputFormat: "gif",
+  imageOutputFormat: "image/webp",
+  imageOutputQuality: 0.75,
   effects: {
     pixelate: true,
     contrastBoost: true,
@@ -54,6 +56,8 @@ test("compressed share links round-trip all bounded editor settings", () => {
   assert.deepEqual(opened.settings.strokes, settings.strokes);
   assert.deepEqual(opened.settings.transform, settings.transform);
   assert.deepEqual(opened.settings.effects, settings.effects);
+  assert.equal(opened.settings.imageOutputFormat, "image/webp");
+  assert.equal(opened.settings.imageOutputQuality, 0.75);
   assert.ok(url.includes("share=lz1."));
 });
 

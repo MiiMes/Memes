@@ -1151,9 +1151,9 @@ async function encodeImage(sourceBlob, captions) {
     );
     return await new Promise((resolve, reject) => {
       canvas.toBlob((blob) => {
-        if (blob) resolve(blob);
-        else reject(new Error("The edited image could not be exported."));
-      }, "image/png");
+        if (blob?.type === (captions.outputFormat ?? "image/png")) resolve(blob);
+        else reject(new Error(`This browser could not export the image as ${captions.outputFormat ?? "PNG"}.`));
+      }, captions.outputFormat ?? "image/png", captions.imageOutputQuality ?? 0.9);
     });
   } finally {
     URL.revokeObjectURL(imageUrl);
@@ -1173,7 +1173,8 @@ export async function createCaptionedMedia(source, captions) {
   if (sourceBlob.type.startsWith("video/")) {
     return encodeVideo(sourceBlob, captions);
   }
-  return isGif(await sourceBlob.slice(0, 6).arrayBuffer())
+  const isAnimatedGif = isGif(await sourceBlob.slice(0, 6).arrayBuffer());
+  return isAnimatedGif && !["image/png", "image/jpeg", "image/webp"].includes(captions.outputFormat)
     ? encodeGif(sourceBlob, captions)
     : encodeImage(sourceBlob, captions);
 }

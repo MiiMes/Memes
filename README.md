@@ -71,31 +71,35 @@ loaded results and favorites on-device; cross-origin image restrictions can
 prevent some images from being compared. It is not a provider-wide reverse
 image search.
 
-GIFs and still images can be downloaded or shared through the browser; GIF
-export is limited by the format's 256-color palette. Draft source files and
-settings, generated GIF favorites, favorite collections/tags, favorite fonts,
-and recent searches are stored locally in the browser and are not synchronized
-across devices. Editor changes are automatically saved as local drafts after
-the media loads and are searchable with other drafts. Favorites can be exported
-to and merged from a JSON backup; generated GIF bytes are included, so backups
-can be large (50 MB maximum). Local drafts and their source files are not part
-of that backup.
+Still images can be exported as PNG, WebP, or JPEG, with a quality control for
+lossy formats; animated edits remain GIF or browser-supported WebM/MP4. Press
+Ctrl+C or Cmd+C in the editor to copy the current rendered still image without
+downloading it. GIF export is limited by the format's 256-color palette. Draft
+source files and settings, generated GIF favorites, favorite collections/tags,
+favorite fonts, and recent searches are stored locally in the browser and are
+not synchronized across devices. Editor changes are automatically saved as
+local drafts after the media loads; matching drafts are restored when the same
+source is reopened, and the newest draft resumes when opening the editor
+without a source. Favorites can be exported to and merged from a JSON backup;
+generated GIF bytes are included, so backups can be large (50 MB maximum).
+Local drafts and their source files are not part of that backup.
 
 **Copy edit link** compresses the HTTPS source URL and bounded editor settings
 with LZ-String in the URL fragment; existing uncompressed links continue to
 open. No edit state is stored on a server. Anyone with the link can see its
 media URL and caption text. Links are limited to 12 KB and do not embed local
-uploads or image thumbnails; export a portable `.meme` project for those edits.
-Source hosts may block browser-side access, and their media must be reachable
-for a recipient to load the edit.
-Small image sticker layers can be included in edit links when the compressed
-URL fits the 12 KB limit; larger edits should be shared as portable projects.
+source uploads; export a portable `.meme` project for those edits. Source hosts
+may block browser-side access, and their media must be reachable for a recipient
+to load the edit. Small image sticker layers can be included in edit links when
+the compressed URL fits the 12 KB limit; larger edits should be shared as
+portable projects.
 
 Dropping or pasting an image onto the preview adds it as a sticker; the upload
 control replaces the source media, and dropped video replaces it. On browsers
 that provide the File System Access API, **Save to folder** opens a native save
-picker; the usual download remains available as a fallback. Generated GIFs and
-PNG images can be copied with the Clipboard API where supported.
+picker; the usual download remains available as a fallback. PNG, JPEG, and
+WebP exports are converted to PNG for clipboard compatibility; clipboard
+access depends on browser permissions and secure-context support.
 Favorites search includes titles, captions, providers, and tags;
 saved drafts are searchable too. **Search by meaning** uses a quantized
 all-MiniLM model in the browser to rank local favorites and drafts. The model
@@ -146,11 +150,12 @@ extension is in [`browser-extension/`](./browser-extension/); it opens a web
 image URL in the editor without host permissions or uploads. Some image hosts
 block browser-side editing, in which case download the image and open it
 locally. The installable PWA caches the app shell and static assets after the
-first visit, and keeps up to 60 previously viewed external image previews for
-offline use. Local drafts and generated favorites remain on-device; provider
-search and uncached source media still require a network connection. Offline
-availability depends on the browser retaining its service-worker and cache
-storage.
+first visit, keeps up to 60 previously viewed external image previews, and
+caches up to 60 provider result pages for offline replay. Previously cached
+searches and previews can be reopened offline; new provider searches and
+uncached source media still require a network connection. Local drafts and
+generated favorites remain on-device. Offline availability depends on the
+browser retaining its service-worker and cache storage.
 
 The language/region selector includes Tenor's documented search languages and
 common regional variants. Tenor receives both `locale` and `country`; KLIPY

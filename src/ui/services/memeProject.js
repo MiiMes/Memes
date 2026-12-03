@@ -140,6 +140,10 @@ function normalizeSettings(settings) {
       ? Number(settings.gifColorCount)
       : 256,
     gifDithering: Boolean(settings.gifDithering),
+    imageOutputFormat: ["auto", "image/png", "image/jpeg", "image/webp", "image/gif"].includes(settings.imageOutputFormat)
+      ? settings.imageOutputFormat
+      : "auto",
+    imageOutputQuality: boundedNumber(settings.imageOutputQuality, 0.9, 0.5, 1),
     videoOutputFormat: ["webm", "mp4"].includes(settings.videoOutputFormat)
       ? settings.videoOutputFormat
       : "gif",
