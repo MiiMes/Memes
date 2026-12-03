@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   QueryClient,
   QueryClientProvider,
@@ -21,6 +21,28 @@ import { PwaStatus } from "./components/PwaStatus.jsx";
 import { TrendingSearchStrip } from "./components/TrendingSearchStrip.jsx";
 import { useAppController } from "./hooks/useAppController.js";
 import { HistoryProvider, useHistory } from "./hooks/useHistory.jsx";
+
+const COMMANDS = [
+  { id: "tour", label: "Start guided editor tour", keywords: "help walkthrough onboarding", action: "editor:tour" },
+  { id: "bookmark", label: "Save editor checkpoint", keywords: "snapshot restore history", action: "editor:bookmark" },
+  { id: "grid", label: "Toggle editor grid", keywords: "canvas guides alignment", action: "editor:grid" },
+  { id: "rulers", label: "Toggle canvas rulers", keywords: "measurement alignment", action: "editor:rulers" },
+  { id: "reset-view", label: "Reset canvas zoom and pan", keywords: "workspace view", action: "editor:reset-view" },
+  { id: "add-text", label: "Add text layer", keywords: "caption template typography", action: "editor:add-text" },
+  { id: "add-watermark", label: "Add watermark", keywords: "template text", action: "editor:add-watermark" },
+  { id: "contrast", label: "Toggle contrast filter", keywords: "filters effects", action: "editor:contrast" },
+  { id: "pixelate", label: "Toggle pixelate filter", keywords: "filters effects", action: "editor:pixelate" },
+  { id: "profile-discord", label: "Apply Discord export profile", keywords: "export optimize", action: "editor:profile-discord" },
+  { id: "profile-x", label: "Apply Twitter / X export profile", keywords: "export optimize", action: "editor:profile-x" },
+  { id: "profile-reddit", label: "Apply Reddit export profile", keywords: "export optimize", action: "editor:profile-reddit" },
+  { id: "profile-tiktok", label: "Apply TikTok export profile", keywords: "export optimize", action: "editor:profile-tiktok" },
+  { id: "undo", label: "Undo editor change", keywords: "history back", action: "editor:undo" },
+  { id: "redo", label: "Redo editor change", keywords: "history forward", action: "editor:redo" },
+  { id: "home", label: "Go to GIF search", keywords: "search home", action: "route:#/" },
+  { id: "explore", label: "Open Explore", keywords: "browse templates", action: "route:#/explore" },
+  { id: "favorites", label: "Open Favorites", keywords: "library tags collections", action: "route:#/favorites" },
+  { id: "history", label: "Open History", keywords: "recent edits", action: "route:#/history" },
+];
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -88,9 +110,10 @@ function MemeApp() {
     providers, logs, logRequest, mediaQuery, visibleResults, pagedResults, trendingSearchTerms,
     trendingSearchErrors, visibleCategories, categoriesQuery, apiAction, setApiAction,
     apiQuery, setApiQuery, apiQueryResult, consoleRoute, consoleJson, copied,
-    copyJson, submitSearch, chooseSearch, toggleProvider, runApi, clearLogs,
+    copyJson, submitSearch, submitEditorSearch, setEditorSearchEnabled,
+    chooseSearch, toggleProvider, runApi, clearLogs,
     favorites, favoritesError, isFavorite, toggleFavorite,
-    collections, collectionsError, createCollection, updateFavorite,
+    collections, collectionsError, createCollection, updateFavorite, updateFavorites,
     favoriteFonts, favoriteFontsError, toggleFavoriteFont, exportData, importData,
     editorItem, editorSettings, editorFile, editorDraft, fileOpenError,
     encryptedShareToken, unlockEncryptedShare,
@@ -101,6 +124,20 @@ function MemeApp() {
     setFavoritesView, copyCurrentViewLink, viewLinkFeedback,
     similarityState, findSimilar, clearSimilarResults,
   } = useAppController();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState("");
+  const [paletteSelectedIndex, setPaletteSelectedIndex] = useState(0);
+  const [privacyCover, setPrivacyCover] = useState(false);
+  const [dualWorkspace, setDualWorkspace] = useState(false);
+  const paletteInputRef = useRef(null);
+  const filteredCommands = COMMANDS.filter((command) =>
+    (!command.action.startsWith("editor:") || page === "editor") &&
+    `${command.label} ${command.keywords}`.toLocaleLowerCase().includes(paletteQuery.trim().toLocaleLowerCase()),
+  );
+
+  useEffect(() => {
+    setPaletteSelectedIndex((current) => Math.min(current, Math.max(0, filteredCommands.length - 1)));
+  }, [filteredCommands.length, paletteQuery, page]);
   const isMediaPage = page === "home" || page === "search";
   const pageHeading = page === "search"
     ? `Results for “${submittedQuery}”`
@@ -116,8 +153,54 @@ function MemeApp() {
               ? "Meme editor"
               : "API console";
 
+  useEffect(() => {
+    function onGlobalShortcut(event) {
+      const panicChord = (event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "h";
+      if (panicChord) {
+        event.preventDefault();
+        setPrivacyCover((visible) => !visible);
+        setPaletteOpen(false);
+        return;
+      }
+      if (privacyCover) {
+        if (event.key === "Escape") setPrivacyCover(false);
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen(true);
+        setPaletteQuery("");
+      } else if (event.key === "Escape" && paletteOpen) {
+        setPaletteOpen(false);
+      }
+    }
+    globalThis.addEventListener("keydown", onGlobalShortcut);
+    return () => globalThis.removeEventListener("keydown", onGlobalShortcut);
+  }, [paletteOpen, privacyCover]);
+
+  useEffect(() => {
+    if (paletteOpen) paletteInputRef.current?.focus();
+  }, [paletteOpen]);
+
+  function runCommand(command) {
+    if (!command) return;
+    setPaletteOpen(false);
+    if (command.action.startsWith("route:")) {
+      globalThis.location.hash = command.action.slice("route:".length);
+      return;
+    }
+    globalThis.dispatchEvent(new CustomEvent("memes:command", { detail: { action: command.action } }));
+  }
+
+  function toggleDualWorkspace() {
+    const next = !dualWorkspace;
+    setDualWorkspace(next);
+    setEditorSearchEnabled(next);
+  }
+
   return (
-    <div className="app-shell">
+    <>
+    <div className="app-shell" inert={privacyCover} aria-hidden={privacyCover}>
       <header className="topbar">
         <a className="brand" href="#/" aria-label="Memes home">
           <span className="brand-mark">m</span> memes
@@ -129,6 +212,10 @@ function MemeApp() {
           <a className={page === "history" ? "active" : ""} href="#/history">History</a>
           <a className={page === "api" ? "active" : ""} href="#/api">API console</a>
         </nav>
+        <button className="command-palette-trigger" type="button" onClick={() => {
+          setPaletteQuery("");
+          setPaletteOpen(true);
+        }}>⌕ Commands <kbd>Ctrl K</kbd></button>
         <PwaStatus />
         <label className="locale-select">
           <span aria-hidden="true">◎</span>
@@ -248,7 +335,30 @@ function MemeApp() {
               clearLogs={clearLogs}
             />
           ) : page === "editor" ? (
-            <MemeEditor
+            <div className={`meme-dual-workspace ${dualWorkspace ? "enabled" : ""}`}>
+              {dualWorkspace && (
+                <aside className="meme-dual-search" aria-label="Search results beside editor">
+                  <form className="meme-dual-search-form" onSubmit={submitEditorSearch}>
+                    <input value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search GIFs beside editor" placeholder="Search GIFs…" />
+                    <button type="submit" disabled={!query.trim() || mediaQuery.isFetching}>Search</button>
+                  </form>
+                  <ProviderSections
+                    providers={providers}
+                    results={visibleResults}
+                    loading={mediaQuery.isPending || (mediaQuery.isFetching && !mediaQuery.isFetchingNextPage)}
+                    layout="unified"
+                    isFavorite={isFavorite}
+                    onToggleFavorite={toggleFavorite}
+                    onEdit={openEditor}
+                    onFindSimilar={findSimilar}
+                    hasNextPage={Boolean(mediaQuery.hasNextPage)}
+                    isFetchingNextPage={mediaQuery.isFetchingNextPage}
+                    onLoadMore={() => mediaQuery.fetchNextPage()}
+                    paginationMode="infinite"
+                  />
+                </aside>
+              )}
+              <MemeEditor
               item={editorItem}
               initialSettings={editorSettings}
               initialFile={editorFile}
@@ -261,7 +371,11 @@ function MemeApp() {
               favoriteFontsError={favoriteFontsError}
               onToggleFavoriteFont={toggleFavoriteFont}
               onHistory={recordHistory}
+              onPanicCover={() => setPrivacyCover(true)}
+              onToggleDualWorkspace={toggleDualWorkspace}
+              dualWorkspaceOpen={dualWorkspace}
             />
+            </div>
           ) : page === "history" ? (
             <HistorySection
               entries={history}
@@ -289,6 +403,7 @@ function MemeApp() {
                 collectionsError={collectionsError}
                 onCreateCollection={createCollection}
                 onUpdateFavorite={updateFavorite}
+                onUpdateFavorites={updateFavorites}
                 isFavorite={isFavorite}
                 onToggleFavorite={toggleFavorite}
                 onEdit={openEditor}
@@ -440,6 +555,71 @@ function MemeApp() {
         <div className="footer-providers">GIPHY · TENOR · KLIPY</div>
       </footer>
     </div>
+    {paletteOpen && !privacyCover && (
+      <div className="command-palette-backdrop" onMouseDown={(event) => {
+        if (event.target === event.currentTarget) setPaletteOpen(false);
+      }}>
+        <section className="command-palette" role="dialog" aria-modal="true" aria-label="Command palette">
+          <input
+            ref={paletteInputRef}
+            value={paletteQuery}
+            onChange={(event) => setPaletteQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                runCommand(filteredCommands[paletteSelectedIndex]);
+              } else if (event.key === "ArrowDown" && filteredCommands.length) {
+                event.preventDefault();
+                setPaletteSelectedIndex((current) => (current + 1) % filteredCommands.length);
+              } else if (event.key === "ArrowUp" && filteredCommands.length) {
+                event.preventDefault();
+                setPaletteSelectedIndex((current) => (current - 1 + filteredCommands.length) % filteredCommands.length);
+              }
+            }}
+            placeholder="Search commands, filters, templates…"
+            aria-label="Search commands"
+          />
+          <div role="listbox" aria-label="Commands">
+            {filteredCommands.map((command, index) => (
+              <button
+                type="button"
+                role="option"
+                aria-selected={index === paletteSelectedIndex}
+                key={command.id}
+                onClick={() => runCommand(command)}
+              >
+                {command.label}
+              </button>
+            ))}
+            {!filteredCommands.length && <p>No matching commands.</p>}
+          </div>
+          <small>Enter to run · Esc to close · Ctrl/Cmd+K to toggle</small>
+        </section>
+      </div>
+    )}
+    {privacyCover && (
+      <div className="privacy-cover" role="dialog" aria-modal="true" aria-label="Quarterly planning spreadsheet">
+        <header><span>◫</span> Quarterly Planning · Team Workspace <button type="button" onClick={() => setPrivacyCover(false)} aria-label="Restore editor">×</button></header>
+        <nav>File　 Edit　 View　 Insert　 Format　 Data　 Tools　 Help</nav>
+        <div className="privacy-sheet-name">Q3 planning overview</div>
+        <table>
+          <thead><tr><th></th><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th></tr></thead>
+          <tbody>
+            {[
+              ["1", "Workstream", "Owner", "Status", "Next milestone", "Priority"],
+              ["2", "Product planning", "Alex Morgan", "In progress", "Roadmap review", "High"],
+              ["3", "Customer research", "Sam Taylor", "Scheduled", "Interview synthesis", "Medium"],
+              ["4", "Design systems", "Jordan Lee", "In progress", "Component audit", "High"],
+              ["5", "Launch readiness", "Casey Reed", "On track", "Release checklist", "Medium"],
+              ["6", "Quarterly review", "Riley Chen", "Draft", "Metrics summary", "Low"],
+              ["7", "Team operations", "Avery Kim", "On track", "Planning session", "Low"],
+            ].map((row) => <tr key={row[0]}>{row.map((cell, index) => <td key={index}>{cell}</td>)}</tr>)}
+          </tbody>
+        </table>
+        <footer>All changes saved · Press Esc or Ctrl/Cmd+Shift+H to restore the workspace</footer>
+      </div>
+    )}
+    </>
   );
 }
 

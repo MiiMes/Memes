@@ -30,6 +30,12 @@ import {
   createMemeShareUrl,
 } from "../services/memeShare.js";
 import { buildMemeWebhookPayload } from "../services/memeWebhook.js";
+import {
+  deleteMemeMacro,
+  matchesMacroShortcut,
+  readMemeMacros,
+  saveMemeMacro,
+} from "../services/memeMacros.js";
 import { removeImageBackground } from "../services/onDeviceAi.js";
 
 const EXPORT_PRESETS = {
@@ -61,6 +67,43 @@ const DEFAULT_GIF_OPTIONS = {
 const MAX_STICKER_IMAGE_BYTES = 3 * 1024 * 1024;
 const MAX_STICKER_IMAGE_TOTAL_BYTES = 6 * 1024 * 1024;
 const MAX_STICKER_IMAGE_LAYERS = 12;
+const EXPORT_PROFILES = {
+  discord: {
+    label: "Discord",
+    outputPreset: "communitySquare",
+    imageOutputFormat: "image/webp",
+    imageOutputQuality: 0.82,
+    videoOutputFormat: "webm",
+  },
+  x: {
+    label: "Twitter / X",
+    outputPreset: "xLandscape",
+    imageOutputFormat: "image/jpeg",
+    imageOutputQuality: 0.86,
+    videoOutputFormat: "mp4",
+  },
+  reddit: {
+    label: "Reddit",
+    outputPreset: "communitySquare",
+    imageOutputFormat: "image/png",
+    imageOutputQuality: 0.9,
+    videoOutputFormat: "mp4",
+  },
+  tiktok: {
+    label: "TikTok",
+    outputPreset: "socialStory",
+    imageOutputFormat: "image/jpeg",
+    imageOutputQuality: 0.86,
+    videoOutputFormat: "mp4",
+  },
+};
+const GUIDED_TOUR_STEPS = [
+  { title: "Canvas workspace", text: "Drag captions and stickers on the preview. Hold Space and drag to pan; use the wheel with Ctrl/Cmd to zoom." },
+  { title: "Layers and groups", text: "Select layers in the hierarchy, group them, and adjust ordering or numeric coordinates." },
+  { title: "Timeline and effects", text: "Open media tools for frame timing, animation, chroma key, and export effects." },
+  { title: "Profiles and history", text: "Use platform export profiles, undo/redo, and snapshot bookmarks to protect experiments." },
+  { title: "Shortcuts and macros", text: "Ctrl/Cmd+K opens commands. Record steps and bind a safe custom key chord." },
+];
 
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -136,6 +179,9 @@ export function MemeEditor({
   favoriteFontsError = "",
   onToggleFavoriteFont,
   onHistory,
+  onPanicCover,
+  onToggleDualWorkspace,
+  dualWorkspaceOpen = false,
 }) {
   const [textLayers, setTextLayers] = useState([
     { id: "top", label: "Top text", text: "", position: "top" },
@@ -223,6 +269,24 @@ export function MemeEditor({
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
   const [remoteCursor, setRemoteCursor] = useState(null);
+  const [selectedLayerIds, setSelectedLayerIds] = useState(["top"]);
+  const [draggedLayerId, setDraggedLayerId] = useState("");
+  const [viewport, setViewport] = useState({ scale: 1, x: 0, y: 0 });
+  const [showGrid, setShowGrid] = useState(false);
+  const [showRulers, setShowRulers] = useState(false);
+  const [gridSizePx, setGridSizePx] = useState(32);
+  const [dockLayout, setDockLayout] = useState("right");
+  const [snapshotBookmarks, setSnapshotBookmarks] = useState([]);
+  const [macros, setMacros] = useState([]);
+  const [macroName, setMacroName] = useState("");
+  const [macroShortcut, setMacroShortcut] = useState("Ctrl+Alt+1");
+  const [macroSteps, setMacroSteps] = useState([]);
+  const [isRecordingMacro, setIsRecordingMacro] = useState(false);
+  const [runningMacroId, setRunningMacroId] = useState("");
+  const [macroFeedback, setMacroFeedback] = useState("");
+  const [profileFeedback, setProfileFeedback] = useState("");
+  const [tourStep, setTourStep] = useState(-1);
+  const [bulkText, setBulkText] = useState("");
   const [paletteColors, setPaletteColors] = useState([]);
   const [paletteFeedback, setPaletteFeedback] = useState("");
   const projectFileRef = useRef(null);
@@ -253,10 +317,21 @@ export function MemeEditor({
   const historyRestoreRef = useRef(false);
   const historyEntriesRef = useRef([]);
   const historyIndexRef = useRef(-1);
+  const macroRecordingRef = useRef(false);
+  const macroStepsRef = useRef([]);
+  const macroStepSignatureRef = useRef("");
+  const macrosRef = useRef(macros);
+  const macroRunnerRef = useRef(null);
+  const runningMacroRef = useRef(false);
+  const editorCommandRef = useRef(null);
+  const quickPresetRef = useRef(null);
+  const spacePanRef = useRef(false);
+  const viewportActionRef = useRef(null);
   const registerCollaborationCursorSender = useCallback((sender) => {
     collaborationCursorSenderRef.current = sender;
   }, []);
   const historyActionsRef = useRef(null);
+  macrosRef.current = macros;
   const sourceUrl = uploadedUrl || item?.imageUrl || "";
   const selectedText = textLayers.find((layer) => layer.id === selectedTextId);
   const outputDimensions = EXPORT_PRESETS[outputPreset];
@@ -350,6 +425,140 @@ export function MemeEditor({
     };
   }
 
+  function createMacroStep() {
+    return {
+      textLayers,
+      strokes,
+      fontSizePercent,
+      transform,
+      effects: imageEffects,
+      timeline,
+      gifOptions,
+      outputPreset,
+      gifColorCount,
+      gifDithering,
+      imageOutputFormat,
+      imageOutputQuality,
+      videoOutputFormat,
+    };
+  }
+
+  function appendRecordedMacroStep() {
+    if (!macroRecordingRef.current) return;
+    const step = createMacroStep();
+    const serialized = JSON.stringify(step);
+    if (serialized === macroStepSignatureRef.current) return;
+    if (serialized.length > 250_000) {
+      setMacroFeedback("This edit is too large to record as one macro step.");
+      return;
+    }
+    if (macroStepsRef.current.length >= 20) {
+      setMacroFeedback("Macro recording reached the 20-step limit.");
+      return;
+    }
+    macroStepSignatureRef.current = serialized;
+    macroStepsRef.current = [...macroStepsRef.current, step];
+    setMacroSteps(macroStepsRef.current);
+    setMacroFeedback(`Recorded step ${macroStepsRef.current.length}.`);
+  }
+
+  function startMacroRecording() {
+    macroRecordingRef.current = true;
+    macroStepSignatureRef.current = "";
+    macroStepsRef.current = [];
+    setMacroSteps([]);
+    setMacroFeedback("Recording. Make edits; each settled editor state becomes a step.");
+    setIsRecordingMacro(true);
+  }
+
+  function saveRecordedMacro() {
+    try {
+      appendRecordedMacroStep();
+      if (!macroStepsRef.current.length) throw new Error("Make at least one edit while recording.");
+      macroRecordingRef.current = false;
+      const saved = saveMemeMacro({
+        id: createGeneratedFavoriteId(),
+        name: macroName,
+        shortcut: macroShortcut,
+        steps: macroStepsRef.current,
+      });
+      setMacros(saved);
+      setMacroName("");
+      setMacroSteps([]);
+      macroStepsRef.current = [];
+      setIsRecordingMacro(false);
+      setMacroFeedback("Macro saved in this browser.");
+    } catch (cause) {
+      macroRecordingRef.current = true;
+      setIsRecordingMacro(true);
+      setMacroFeedback(`Macro could not be saved. ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  }
+
+  function applyMacroStep(step) {
+    setTextLayers(step.textLayers.map((layer) => ({ ...layer })));
+    setSelectedTextId(step.textLayers[0]?.id ?? "top");
+    setSelectedLayerIds(step.textLayers[0]?.id ? [step.textLayers[0].id] : []);
+    setStrokes(step.strokes);
+    setFontSizePercent(step.fontSizePercent);
+    setTransform(step.transform);
+    setImageEffects(step.effects);
+    setTimeline(step.timeline);
+    setGifOptions(step.gifOptions);
+    setOutputPreset(step.outputPreset);
+    setGifColorCount(step.gifColorCount);
+    setGifDithering(step.gifDithering);
+    setImageOutputFormat(step.imageOutputFormat);
+    setImageOutputQuality(step.imageOutputQuality);
+    setVideoOutputFormat(step.videoOutputFormat);
+    invalidateOutput();
+  }
+
+  async function runMacro(macro) {
+    if (runningMacroRef.current) return;
+    runningMacroRef.current = true;
+    setRunningMacroId(macro.id);
+    setMacroFeedback(`Running ${macro.name}…`);
+    try {
+      for (const step of macro.steps) {
+        applyMacroStep(step);
+        await new Promise((resolve) => globalThis.setTimeout(resolve, 250));
+      }
+      setMacroFeedback(`${macro.name} completed.`);
+    } catch (cause) {
+      setMacroFeedback(`Macro failed. ${cause instanceof Error ? cause.message : String(cause)}`);
+    } finally {
+      runningMacroRef.current = false;
+      setRunningMacroId("");
+    }
+  }
+
+  macroRunnerRef.current = (macroId) => {
+    const macro = macrosRef.current.find((entry) => entry.id === macroId);
+    if (macro) void runMacro(macro);
+  };
+
+  function addSnapshotBookmark() {
+    const bookmark = {
+      id: createGeneratedFavoriteId(),
+      name: `Checkpoint ${new Date().toLocaleTimeString()}`,
+      snapshot: createHistorySnapshot(),
+    };
+    setSnapshotBookmarks((current) => [...current, bookmark].slice(-8));
+  }
+
+  function restoreSnapshotBookmark(bookmark) {
+    const next = [
+      ...historyEntriesRef.current.slice(0, historyIndexRef.current + 1),
+      bookmark.snapshot,
+    ].slice(-30);
+    historyEntriesRef.current = next;
+    historyIndexRef.current = next.length - 1;
+    setHistoryEntries(next);
+    setHistoryIndex(historyIndexRef.current);
+    restoreHistoryEntry(historyIndexRef.current);
+  }
+
   function resetEditorHistory() {
     historyRestoreRef.current = true;
     historyEntriesRef.current = [];
@@ -399,6 +608,7 @@ export function MemeEditor({
   useEffect(() => {
     const timeout = globalThis.setTimeout(() => {
       const snapshot = createHistorySnapshot();
+      if (!historyRestoreRef.current) appendRecordedMacroStep();
       if (historyRestoreRef.current) {
         historyRestoreRef.current = false;
         if (!historyEntriesRef.current.length) {
@@ -464,6 +674,28 @@ export function MemeEditor({
   ]);
 
   useEffect(() => {
+    try {
+      setMacros(readMemeMacros());
+    } catch (cause) {
+      setMacroFeedback(`Saved macros could not be loaded. ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    function onTourRequested() {
+      setTourStep(0);
+    }
+    globalThis.addEventListener("memes:guided-tour", onTourRequested);
+    return () => globalThis.removeEventListener("memes:guided-tour", onTourRequested);
+  }, []);
+
+  useEffect(() => {
+    const onCommand = (event) => editorCommandRef.current?.(event.detail?.action);
+    globalThis.addEventListener("memes:command", onCommand);
+    return () => globalThis.removeEventListener("memes:command", onCommand);
+  }, []);
+
+  useEffect(() => {
     let active = true;
     readMemeDrafts().then((savedDrafts) => {
       if (active) {
@@ -517,6 +749,14 @@ export function MemeEditor({
     setVideoOutputFormat(initialSettings.videoOutputFormat);
     invalidateOutput();
   }, [initialSettings]);
+
+  useEffect(() => {
+    setSelectedLayerIds((current) => {
+      const valid = current.filter((id) => textLayers.some((layer) => layer.id === id));
+      if (valid.includes(selectedTextId)) return valid.length === current.length ? current : valid;
+      return textLayers.some((layer) => layer.id === selectedTextId) ? [selectedTextId] : valid;
+    });
+  }, [selectedTextId, textLayers]);
 
   useEffect(() => {
     if (!uploadedBlob && !sourceUrl) return undefined;
@@ -649,8 +889,24 @@ export function MemeEditor({
 
   useEffect(() => {
     function handleEditorShortcut(event) {
-      if ((!event.metaKey && !event.ctrlKey) || event.altKey) return;
       if (event.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
+      if (event.code === "Space" && !event.repeat) {
+        event.preventDefault();
+        spacePanRef.current = true;
+        return;
+      }
+      if (event.key >= "1" && event.key <= "9" && !event.ctrlKey && !event.metaKey &&
+        !event.altKey && !event.shiftKey) {
+        quickPresetRef.current?.(Number(event.key));
+        return;
+      }
+      const macro = macrosRef.current.find(({ shortcut }) => matchesMacroShortcut(shortcut, event));
+      if (macro) {
+        event.preventDefault();
+        macroRunnerRef.current?.(macro.id);
+        return;
+      }
+      if ((!event.metaKey && !event.ctrlKey) || event.altKey) return;
       const key = event.key.toLowerCase();
       if (key === "z" || (key === "y" && event.ctrlKey)) {
         event.preventDefault();
@@ -664,8 +920,18 @@ export function MemeEditor({
       void copyShortcutRef.current();
     }
 
+    function clearSpacePan() {
+      spacePanRef.current = false;
+    }
+
     globalThis.addEventListener("keydown", handleEditorShortcut);
-    return () => globalThis.removeEventListener("keydown", handleEditorShortcut);
+    globalThis.addEventListener("keyup", clearSpacePan);
+    globalThis.addEventListener("blur", clearSpacePan);
+    return () => {
+      globalThis.removeEventListener("keydown", handleEditorShortcut);
+      globalThis.removeEventListener("keyup", clearSpacePan);
+      globalThis.removeEventListener("blur", clearSpacePan);
+    };
   }, []);
 
   useEffect(() => {
@@ -761,6 +1027,22 @@ export function MemeEditor({
           },
         });
       }
+      if (showGrid) {
+        context.save();
+        context.strokeStyle = "rgba(255,255,255,0.2)";
+        context.lineWidth = Math.max(1, width / canvas.width);
+        context.beginPath();
+        for (let x = gridSizePx; x < width; x += gridSizePx) {
+          context.moveTo(x, 0);
+          context.lineTo(x, height);
+        }
+        for (let y = gridSizePx; y < height; y += gridSizePx) {
+          context.moveTo(0, y);
+          context.lineTo(width, y);
+        }
+        context.stroke();
+        context.restore();
+      }
       drawMemeOverlays(
         context,
         textLayers,
@@ -826,6 +1108,8 @@ export function MemeEditor({
     selectedTextId,
     snapGuides,
     sourceUrl,
+    showGrid,
+    gridSizePx,
     strokes,
     textLayers,
     timeline.startMs,
@@ -900,6 +1184,128 @@ export function MemeEditor({
     setTextLayers((current) => current.map((layer) =>
       layer.id === id ? { ...layer, ...updates } : layer,
     ));
+    invalidateOutput();
+  }
+
+  function applyQuickPreset(number) {
+    if (number <= 3 && selectedText?.kind !== "image") {
+      const availableFonts = favoriteFonts.length
+        ? [...new Set([...favoriteFonts, ...MEME_FONTS.map(({ value }) => value)])]
+        : MEME_FONTS.map(({ value }) => value);
+      updateTextLayer(selectedText.id, { fontFamily: availableFonts[(number - 1) % availableFonts.length] });
+      setOverlayFeedback(`Applied font preset ${number}.`);
+      return;
+    }
+    if (number === 4 && selectedText?.kind !== "image") {
+      updateTextLayer(selectedText.id, { captionStyle: "black-pill", paddingPercent: 0.12 });
+      setOverlayFeedback("Applied the padded caption quick preset.");
+      return;
+    }
+    const filterPresets = {
+      5: ["pixelate", true],
+      6: ["contrastBoost", true],
+      7: ["chromaticAberration", true],
+      8: ["noise", true],
+    };
+    const preset = filterPresets[number];
+    if (preset) {
+      setImageEffects((current) => ({ ...current, [preset[0]]: preset[1] }));
+      invalidateOutput();
+      setMediaToolFeedback(`Applied ${preset[0]} quick preset.`);
+    } else if (number === 9) {
+      setImageEffects((current) => ({
+        ...current,
+        pixelate: false,
+        contrastBoost: false,
+        chromaticAberration: false,
+        noise: false,
+      }));
+      invalidateOutput();
+      setMediaToolFeedback("Cleared quick filter presets.");
+    }
+  }
+
+  quickPresetRef.current = applyQuickPreset;
+
+  function applyExportProfile(profileId) {
+    const profile = EXPORT_PROFILES[profileId];
+    if (!profile) return;
+    let videoFormat = profile.videoOutputFormat;
+    if (videoFormat === "mp4" && !supportsMP4Export()) {
+      videoFormat = supportsWebMExport() ? "webm" : "gif";
+    } else if (videoFormat === "webm" && !supportsWebMExport()) {
+      videoFormat = supportsMP4Export() ? "mp4" : "gif";
+    }
+    setOutputPreset(profile.outputPreset);
+    setImageOutputFormat(profile.imageOutputFormat);
+    setImageOutputQuality(profile.imageOutputQuality);
+    setVideoOutputFormat(videoFormat);
+    invalidateOutput();
+    setProfileFeedback(`${profile.label} profile applied${videoFormat === profile.videoOutputFormat ? "" : `; browser codec support selected ${videoFormat.toUpperCase()} instead`}. GIF/WebP animation settings remain unchanged.`);
+  }
+
+  function handleEditorCommand(action) {
+    switch (action) {
+      case "editor:tour": setTourStep(0); break;
+      case "editor:bookmark": addSnapshotBookmark(); break;
+      case "editor:grid": setShowGrid((visible) => !visible); break;
+      case "editor:rulers": setShowRulers((visible) => !visible); break;
+      case "editor:reset-view": setViewport({ scale: 1, x: 0, y: 0 }); break;
+      case "editor:add-text": addTextLayer(); break;
+      case "editor:add-watermark": addWatermark(); break;
+      case "editor:contrast": setImageEffects((current) => ({ ...current, contrastBoost: !current.contrastBoost })); invalidateOutput(); break;
+      case "editor:pixelate": setImageEffects((current) => ({ ...current, pixelate: !current.pixelate })); invalidateOutput(); break;
+      case "editor:profile-discord": applyExportProfile("discord"); break;
+      case "editor:profile-x": applyExportProfile("x"); break;
+      case "editor:profile-reddit": applyExportProfile("reddit"); break;
+      case "editor:profile-tiktok": applyExportProfile("tiktok"); break;
+      case "editor:undo": undoEditorState(); break;
+      case "editor:redo": redoEditorState(); break;
+      default: break;
+    }
+  }
+
+  editorCommandRef.current = handleEditorCommand;
+
+  function toggleLayerSelection(layer, event) {
+    setSelectedTextId(layer.id);
+    const groupIds = layer.groupId
+      ? textLayers.filter((entry) => entry.groupId === layer.groupId).map((entry) => entry.id)
+      : [layer.id];
+    if (event.shiftKey || event.ctrlKey || event.metaKey) {
+      setSelectedLayerIds((current) => groupIds.every((id) => current.includes(id))
+        ? current.filter((id) => !groupIds.includes(id))
+        : [...new Set([...current, ...groupIds])]);
+    } else {
+      setSelectedLayerIds(groupIds);
+    }
+  }
+
+  function groupSelectedLayers() {
+    if (selectedLayerIds.length < 2) return;
+    const groupId = createGeneratedFavoriteId();
+    setTextLayers((current) => current.map((layer) =>
+      selectedLayerIds.includes(layer.id) ? { ...layer, groupId } : layer,
+    ));
+  }
+
+  function ungroupSelectedLayers() {
+    setTextLayers((current) => current.map((layer) =>
+      selectedLayerIds.includes(layer.id) ? { ...layer, groupId: undefined } : layer,
+    ));
+  }
+
+  function moveLayerOrder(fromId, toId) {
+    if (!fromId || fromId === toId) return;
+    setTextLayers((current) => {
+      const fromIndex = current.findIndex(({ id }) => id === fromId);
+      const toIndex = current.findIndex(({ id }) => id === toId);
+      if (fromIndex < 0 || toIndex < 0) return current;
+      const next = [...current];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next;
+    });
     invalidateOutput();
   }
 
@@ -1232,19 +1638,28 @@ export function MemeEditor({
 
   function imagePoint(event) {
     const image = previewImageRef.current;
-    const preview = previewRef.current;
-    if (!image?.offsetWidth || !image.offsetHeight || !preview) return null;
-    const previewBounds = preview.getBoundingClientRect();
-    const left = previewBounds.left + image.offsetLeft;
-    const top = previewBounds.top + image.offsetTop;
+    if (!image) return null;
+    const bounds = image.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return null;
     return {
-      x: Math.max(0, Math.min(1, (event.clientX - left) / image.offsetWidth)),
-      y: Math.max(0, Math.min(1, (event.clientY - top) / image.offsetHeight)),
+      x: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)),
+      y: Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height)),
     };
   }
 
   function startPreviewPointer(event) {
     if (outputUrl) return;
+    if (event.button === 1 || spacePanRef.current) {
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      pointerActionRef.current = {
+        kind: "pan",
+        startX: event.clientX,
+        startY: event.clientY,
+        startViewport: viewport,
+      };
+      return;
+    }
     const point = imagePoint(event);
     if (!point) return;
     if (isPickingChromaColor) {
@@ -1317,7 +1732,13 @@ export function MemeEditor({
       }
     }
     if (!target || !activeLayer) return;
+    const groupIds = selectedLayerIds.includes(activeLayer.id)
+      ? selectedLayerIds
+      : activeLayer.groupId
+        ? textLayers.filter((entry) => entry.groupId === activeLayer.groupId).map((entry) => entry.id)
+        : [activeLayer.id];
     setSelectedTextId(activeLayer.id);
+    setSelectedLayerIds(groupIds);
     const bounds = getMemeLayerBounds(context, activeLayer, width, height, fontSizePercent);
     const layerCenter = {
       x: bounds.centerX / width,
@@ -1332,28 +1753,72 @@ export function MemeEditor({
         rotation: activeLayer.rotation ?? 0,
       };
     } else if (target === "resize") {
-      pointerActionRef.current = {
-        kind: "resize",
-        id: activeLayer.id,
-        center: layerCenter,
-        startDistance: Math.hypot(point.x - layerCenter.x, point.y - layerCenter.y),
-        size: activeLayer.kind === "image"
-          ? activeLayer.widthPercent ?? 0.25
-          : activeLayer.fontSizePercent ?? fontSizePercent,
-        image: activeLayer.kind === "image",
-      };
+      if (groupIds.length > 1) {
+        const layers = textLayers.filter(({ id }) => groupIds.includes(id)).map((layer) => {
+          const layerBounds = getMemeLayerBounds(context, layer, width, height, fontSizePercent);
+          return {
+            id: layer.id,
+            x: layerBounds.centerX / width,
+            y: layerBounds.centerY / height,
+            image: layer.kind === "image",
+            size: layer.kind === "image"
+              ? layer.widthPercent ?? 0.25
+              : layer.fontSizePercent ?? fontSizePercent,
+          };
+        });
+        const center = {
+          x: layers.reduce((sum, layer) => sum + layer.x, 0) / layers.length,
+          y: layers.reduce((sum, layer) => sum + layer.y, 0) / layers.length,
+        };
+        pointerActionRef.current = {
+          kind: "resize-group",
+          center,
+          startDistance: Math.hypot(point.x - center.x, point.y - center.y),
+          layers,
+        };
+      } else {
+        pointerActionRef.current = {
+          kind: "resize",
+          id: activeLayer.id,
+          center: layerCenter,
+          startDistance: Math.hypot(point.x - layerCenter.x, point.y - layerCenter.y),
+          size: activeLayer.kind === "image"
+            ? activeLayer.widthPercent ?? 0.25
+            : activeLayer.fontSizePercent ?? fontSizePercent,
+          image: activeLayer.kind === "image",
+        };
+      }
     } else {
-      pointerActionRef.current = {
-        kind: "move",
-        id: activeLayer.id,
-        offsetX: point.x - layerCenter.x,
-        offsetY: point.y - layerCenter.y,
-      };
+      if (groupIds.length > 1) {
+        pointerActionRef.current = {
+          kind: "move-group",
+          startPoint: point,
+          layers: textLayers.filter(({ id }) => groupIds.includes(id)).map((layer) => {
+            const layerBounds = getMemeLayerBounds(context, layer, width, height, fontSizePercent);
+            return { id: layer.id, x: layerBounds.centerX / width, y: layerBounds.centerY / height };
+          }),
+        };
+      } else {
+        pointerActionRef.current = {
+          kind: "move",
+          id: activeLayer.id,
+          offsetX: point.x - layerCenter.x,
+          offsetY: point.y - layerCenter.y,
+        };
+      }
     }
   }
 
   function movePreviewPointer(event) {
     const action = pointerActionRef.current;
+    if (action?.kind === "pan") {
+      setViewport({
+        ...action.startViewport,
+        x: action.startViewport.x + event.clientX - action.startX,
+        y: action.startViewport.y + event.clientY - action.startY,
+      });
+      return;
+    }
     const point = imagePoint(event);
     if (!action || !point) return;
     if (action.kind === "draw") {
@@ -1367,15 +1832,49 @@ export function MemeEditor({
     if (action.kind === "move") {
       const rawX = Math.max(0, Math.min(1, point.x - action.offsetX));
       const rawY = Math.max(0, Math.min(1, point.y - action.offsetY));
-      const snapTargets = [0.08, 0.5, 0.92];
-      const snappedX = snapTargets.find((target) => Math.abs(rawX - target) < 0.018);
-      const snappedY = snapTargets.find((target) => Math.abs(rawY - target) < 0.018);
+      const { width, height } = getMediaDimensions(previewImageRef.current);
+      const xStep = showGrid ? gridSizePx / Math.max(1, width) : 0;
+      const yStep = showGrid ? gridSizePx / Math.max(1, height) : 0;
+      const snapX = xStep ? Math.round(rawX / xStep) * xStep : [0.08, 0.5, 0.92].find((target) => Math.abs(rawX - target) < 0.018);
+      const snapY = yStep ? Math.round(rawY / yStep) * yStep : [0.08, 0.5, 0.92].find((target) => Math.abs(rawY - target) < 0.018);
+      const snappedX = snapX != null && Math.abs(rawX - snapX) < 0.018 ? snapX : null;
+      const snappedY = snapY != null && Math.abs(rawY - snapY) < 0.018 ? snapY : null;
       const x = snappedX ?? rawX;
       const y = snappedY ?? rawY;
       setSnapGuides({ vertical: snappedX ?? null, horizontal: snappedY ?? null });
       setTextLayers((current) => current.map((layer) =>
         layer.id === action.id ? { ...layer, position: "custom", x, y } : layer,
       ));
+      invalidateOutput();
+      return;
+    }
+    if (action.kind === "move-group") {
+      const deltaX = point.x - action.startPoint.x;
+      const deltaY = point.y - action.startPoint.y;
+      setTextLayers((current) => current.map((layer) => {
+        const start = action.layers.find((entry) => entry.id === layer.id);
+        if (!start) return layer;
+        return {
+          ...layer,
+          position: "custom",
+          x: Math.max(0, Math.min(1, start.x + deltaX)),
+          y: Math.max(0, Math.min(1, start.y + deltaY)),
+        };
+      }));
+      invalidateOutput();
+      return;
+    }
+    if (action.kind === "resize-group") {
+      const distance = Math.hypot(point.x - action.center.x, point.y - action.center.y);
+      const factor = Math.max(0.25, distance / Math.max(0.01, action.startDistance));
+      setTextLayers((current) => current.map((layer) => {
+        const original = action.layers.find((entry) => entry.id === layer.id);
+        if (!original) return layer;
+        const size = original.size * factor;
+        return original.image
+          ? { ...layer, widthPercent: Math.max(0.05, Math.min(0.8, size)) }
+          : { ...layer, fontSizePercent: Math.max(5, Math.min(24, size)) };
+      }));
       invalidateOutput();
       return;
     }
@@ -2347,19 +2846,46 @@ export function MemeEditor({
   }
 
   return (
-    <section className="meme-editor" aria-label="Meme editor">
+    <section className={`meme-editor dock-${dockLayout}`} aria-label="Meme editor">
       <div className="meme-editor-workspace">
         <button className="meme-editor-back" type="button" onClick={onClose}>← Back</button>
+        <div className="meme-editor-workspace-tools" role="toolbar" aria-label="Canvas workspace tools">
+          <button type="button" onClick={() => setViewport({ scale: 1, x: 0, y: 0 })}>Reset view</button>
+          <button type="button" onClick={() => setViewport((current) => ({ ...current, scale: Math.max(0.5, current.scale - 0.1) }))}>− Zoom</button>
+          <span>{Math.round(viewport.scale * 100)}%</span>
+          <button type="button" onClick={() => setViewport((current) => ({ ...current, scale: Math.min(2.5, current.scale + 0.1) }))}>+ Zoom</button>
+          <label><input type="checkbox" checked={showGrid} onChange={(event) => setShowGrid(event.target.checked)} /> Grid</label>
+          <label><input type="checkbox" checked={showRulers} onChange={(event) => setShowRulers(event.target.checked)} /> Rulers</label>
+          {showGrid && (
+            <label>Grid px <input type="number" min="8" max="256" step="8" value={gridSizePx} onChange={(event) => setGridSizePx(Math.max(8, Math.min(256, Number(event.target.value) || 32)))} /></label>
+          )}
+          <label>Dock <select value={dockLayout} onChange={(event) => setDockLayout(event.target.value)}>
+            <option value="right">Properties right</option>
+            <option value="left">Layers left</option>
+            <option value="bottom">Properties bottom</option>
+          </select></label>
+          {onToggleDualWorkspace && <button type="button" onClick={onToggleDualWorkspace}>{dualWorkspaceOpen ? "Hide search" : "Search + canvas"}</button>}
+          {onPanicCover && <button type="button" onClick={onPanicCover} aria-label="Toggle privacy cover (Ctrl+Shift+H)">Privacy cover</button>}
+        </div>
+        {showRulers && (
+          <div className="meme-editor-ruler" aria-label="Canvas ruler from 0 to 100 percent">
+            {[0, 25, 50, 75, 100].map((mark) => <span key={mark}>{mark}%</span>)}
+          </div>
+        )}
         <div
           className="meme-editor-preview"
           ref={previewRef}
-          style={outputDimensions ? {
-            aspectRatio: `${outputDimensions.width} / ${outputDimensions.height}`,
-            maxWidth: `min(100%, ${72 * outputDimensions.width / outputDimensions.height}vh)`,
-            maxHeight: "72vh",
-            minHeight: 0,
-            justifySelf: "center",
-          } : undefined}
+          style={{
+            ...(outputDimensions ? {
+              aspectRatio: `${outputDimensions.width} / ${outputDimensions.height}`,
+              maxWidth: `min(100%, ${72 * outputDimensions.width / outputDimensions.height}vh)`,
+              maxHeight: "72vh",
+              minHeight: 0,
+              justifySelf: "center",
+            } : {}),
+            transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.scale})`,
+            transformOrigin: "center center",
+          }}
           onDragOver={(event) => event.preventDefault()}
           onDrop={(event) => {
             event.preventDefault();
@@ -2370,11 +2896,21 @@ export function MemeEditor({
           onPointerDown={startPreviewPointer}
           onPointerMove={(event) => {
             movePreviewPointer(event);
-            collaborationCursorSenderRef.current?.(imagePoint(event));
+            if (pointerActionRef.current?.kind !== "pan") {
+              collaborationCursorSenderRef.current?.(imagePoint(event));
+            }
           }}
           onPointerLeave={() => collaborationCursorSenderRef.current?.(null)}
           onPointerUp={endPreviewPointer}
           onPointerCancel={endPreviewPointer}
+          onWheel={(event) => {
+            if (!event.ctrlKey && !event.metaKey) return;
+            event.preventDefault();
+            setViewport((current) => ({
+              ...current,
+              scale: Math.max(0.5, Math.min(2.5, current.scale * (event.deltaY < 0 ? 1.1 : 0.9))),
+            }));
+          }}
           onPaste={(event) => {
             const files = Array.from(event.clipboardData.files);
             const items = Array.from(event.clipboardData.items);
@@ -2579,6 +3115,80 @@ export function MemeEditor({
           <p className="eyebrow dark-eyebrow">MAKE IT YOURS</p>
           <h2>{item?.title || "Edit meme"}</h2>
         </div>
+        <details className="meme-editor-workflow-tools" open>
+          <summary>Power-user workspace</summary>
+          <div className="meme-editor-workflow-grid">
+            <label className="meme-editor-field">
+              <span>Export profile</span>
+              <select defaultValue="" onChange={(event) => {
+                if (event.target.value) applyExportProfile(event.target.value);
+                event.target.value = "";
+              }}>
+                <option value="">Choose profile…</option>
+                {Object.entries(EXPORT_PROFILES).map(([id, profile]) => (
+                  <option key={id} value={id}>{profile.label}</option>
+                ))}
+              </select>
+            </label>
+            <button type="button" className="meme-editor-secondary" onClick={addSnapshotBookmark}>
+              Save in-memory checkpoint ({snapshotBookmarks.length}/8)
+            </button>
+            {profileFeedback && <p role="status">{profileFeedback}</p>}
+            <div className="meme-editor-bookmarks">
+              {snapshotBookmarks.map((bookmark) => (
+                <div key={bookmark.id}>
+                  <button type="button" onClick={() => restoreSnapshotBookmark(bookmark)}>{bookmark.name}</button>
+                  <button type="button" aria-label={`Remove ${bookmark.name}`} onClick={() => setSnapshotBookmarks((current) => current.filter(({ id }) => id !== bookmark.id))}>×</button>
+                </div>
+              ))}
+            </div>
+            <label className="meme-editor-field">
+              <span>Macro name</span>
+              <input value={macroName} maxLength={60} onChange={(event) => setMacroName(event.target.value)} placeholder="My editing workflow" />
+            </label>
+            <label className="meme-editor-field">
+              <span>Shortcut (Ctrl/Cmd + Alt/Shift + key)</span>
+              <input value={macroShortcut} maxLength={32} onChange={(event) => setMacroShortcut(event.target.value)} disabled={isRecordingMacro} />
+            </label>
+            <div className="meme-editor-workflow-actions">
+              {!isRecordingMacro ? (
+                <button type="button" className="meme-editor-secondary" onClick={startMacroRecording} disabled={Boolean(runningMacroId)}>Record macro</button>
+              ) : (
+                <>
+                  <button type="button" className="meme-editor-secondary" onClick={saveRecordedMacro}>Stop & save ({macroSteps.length} steps)</button>
+                  <button type="button" className="meme-editor-secondary" onClick={() => {
+                    macroRecordingRef.current = false;
+                    macroStepsRef.current = [];
+                    setMacroSteps([]);
+                    setIsRecordingMacro(false);
+                    setMacroFeedback("Recording discarded.");
+                  }}>Discard</button>
+                </>
+              )}
+            </div>
+            <div className="meme-editor-macro-list">
+              {macros.map((macro) => (
+                <div key={macro.id}>
+                  <span>{macro.name} <kbd>{macro.shortcut}</kbd></span>
+                  <button type="button" disabled={Boolean(runningMacroId)} onClick={() => void runMacro(macro)}>
+                    {runningMacroId === macro.id ? "Running…" : "Run"}
+                  </button>
+                  <button type="button" aria-label={`Delete ${macro.name}`} onClick={() => {
+                    try {
+                      setMacros(deleteMemeMacro(macro.id));
+                      setMacroFeedback(`${macro.name} deleted.`);
+                    } catch (cause) {
+                      setMacroFeedback(`Macro could not be deleted. ${cause instanceof Error ? cause.message : String(cause)}`);
+                    }
+                  }}>×</button>
+                </div>
+              ))}
+            </div>
+            {macroFeedback && <p className="meme-editor-copy-feedback" role="status">{macroFeedback}</p>}
+            <button type="button" className="meme-editor-secondary" onClick={() => setTourStep(0)}>Start guided tour</button>
+            <small>Hotkeys: 1–4 font presets; 5–9 quick filters. Hold Space and drag to pan; Ctrl/Cmd+wheel zooms.</small>
+          </div>
+        </details>
         <label className="meme-editor-upload">
           <span>Upload or replace image, GIF, or video (up to 20 MB)</span>
           <input
@@ -3008,17 +3618,39 @@ export function MemeEditor({
             {mediaToolFeedback && <p className="meme-editor-copy-feedback" role="status">{mediaToolFeedback}</p>}
           </details>
         )}
-        <div className="meme-editor-layer-list" role="group" aria-label="Text and sticker layers">
+        <div className="meme-editor-layer-list" role="group" aria-label="Layer hierarchy">
+          <div className="meme-editor-layer-actions">
+            <button type="button" disabled={selectedLayerIds.length < 2} onClick={groupSelectedLayers}>Group selected</button>
+            <button type="button" disabled={!textLayers.some((layer) => selectedLayerIds.includes(layer.id) && layer.groupId)} onClick={ungroupSelectedLayers}>Ungroup</button>
+          </div>
           {textLayers.map((layer) => (
-            <div className="meme-editor-layer-item" key={layer.id}>
+            <div
+              className="meme-editor-layer-item"
+              key={layer.id}
+              draggable
+              onDragStart={() => { setDraggedLayerId(layer.id); }}
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={() => {
+                moveLayerOrder(draggedLayerId, layer.id);
+                setDraggedLayerId("");
+              }}
+            >
               <button
-                className={layer.id === selectedTextId ? "selected" : ""}
+                className={selectedLayerIds.includes(layer.id) ? "selected" : ""}
                 type="button"
-                onClick={() => setSelectedTextId(layer.id)}
-                aria-pressed={layer.id === selectedTextId}
+                onClick={(event) => toggleLayerSelection(layer, event)}
+                aria-pressed={selectedLayerIds.includes(layer.id)}
               >
-                {layer.label}
+                {layer.groupId ? "▸ " : ""}{layer.label}
               </button>
+              <button type="button" aria-label={`Move ${layer.label} up`} onClick={() => {
+                const index = textLayers.findIndex(({ id }) => id === layer.id);
+                if (index < textLayers.length - 1) moveLayerOrder(layer.id, textLayers[index + 1].id);
+              }}>↑</button>
+              <button type="button" aria-label={`Move ${layer.label} down`} onClick={() => {
+                const index = textLayers.findIndex(({ id }) => id === layer.id);
+                if (index > 0) moveLayerOrder(layer.id, textLayers[index - 1].id);
+              }}>↓</button>
               {layer.id !== "top" && layer.id !== "bottom" && (
                 <button
                   type="button"
@@ -3040,6 +3672,22 @@ export function MemeEditor({
           <button type="button" onClick={addWatermark}>
             + Add watermark
           </button>
+          {selectedLayerIds.length > 1 && (
+            <div className="meme-editor-bulk-edit">
+              <label className="meme-editor-field">
+                <span>Set text on {selectedLayerIds.length} layers</span>
+                <input value={bulkText} maxLength={100} onChange={(event) => setBulkText(event.target.value)} />
+              </label>
+              <button type="button" onClick={() => {
+                setTextLayers((current) => current.map((layer) =>
+                  selectedLayerIds.includes(layer.id) && layer.kind !== "image"
+                    ? { ...layer, text: bulkText }
+                    : layer,
+                ));
+                invalidateOutput();
+              }}>Apply text to selected</button>
+            </div>
+          )}
           <div className="meme-editor-history-tools">
             <button type="button" onClick={undoEditorState} disabled={historyIndex <= 0}>
               Undo
@@ -3078,6 +3726,30 @@ export function MemeEditor({
         )}
         {selectedText && (
           <>
+            <fieldset className="meme-editor-numeric-inspector">
+              <legend>Precision inspector · canvas pixels</legend>
+              {(() => {
+                const { width, height } = getMediaDimensions(previewImageRef.current);
+                const context = captionCanvasRef.current?.getContext("2d");
+                const bounds = context && width && height
+                  ? getMemeLayerBounds(context, selectedText, width, height, fontSizePercent)
+                  : null;
+                return (
+                  <>
+                    <label>X <input type="number" min="0" max={width || 10000} value={Math.round(bounds?.centerX ?? 0)} onChange={(event) => updateTextLayer(selectedText.id, { position: "custom", x: Math.max(0, Math.min(1, Number(event.target.value) / (width || 1))) })} /></label>
+                    <label>Y <input type="number" min="0" max={height || 10000} value={Math.round(bounds?.centerY ?? 0)} onChange={(event) => updateTextLayer(selectedText.id, { position: "custom", y: Math.max(0, Math.min(1, Number(event.target.value) / (height || 1))) })} /></label>
+                  </>
+                );
+              })()}
+              <label>Angle
+                <input type="number" min="-180" max="180" value={Math.round(selectedText.rotation ?? 0)} onChange={(event) => updateTextLayer(selectedText.id, { rotation: Math.max(-180, Math.min(180, Number(event.target.value) || 0)) })} />
+                <input type="range" min="-180" max="180" value={Math.round(selectedText.rotation ?? 0)} aria-label="Layer angle slider" onChange={(event) => updateTextLayer(selectedText.id, { rotation: Number(event.target.value) })} />
+              </label>
+              <label>Opacity
+                <input type="number" min="0" max="100" value={Math.round((selectedText.opacity ?? 1) * 100)} onChange={(event) => updateTextLayer(selectedText.id, { opacity: Math.max(0, Math.min(1, Number(event.target.value) / 100)) })} />
+                <input type="range" min="0" max="100" value={Math.round((selectedText.opacity ?? 1) * 100)} aria-label="Layer opacity slider" onChange={(event) => updateTextLayer(selectedText.id, { opacity: Number(event.target.value) / 100 })} />
+              </label>
+            </fieldset>
             {selectedText.kind !== "image" && (
               <label className="meme-editor-field">
                 <span>{selectedText.isWatermark ? "Watermark text" : selectedText.label}</span>
@@ -4275,6 +4947,22 @@ export function MemeEditor({
                 )}
               </>
             )}
+          </section>
+        </div>
+      )}
+      {tourStep >= 0 && (
+        <div className="meme-editor-tour-backdrop" role="presentation">
+          <section className="meme-editor-tour" role="dialog" aria-modal="true" aria-labelledby="meme-tour-title">
+            <p className="eyebrow dark-eyebrow">GUIDED TOUR · {tourStep + 1} / {GUIDED_TOUR_STEPS.length}</p>
+            <h2 id="meme-tour-title">{GUIDED_TOUR_STEPS[tourStep].title}</h2>
+            <p>{GUIDED_TOUR_STEPS[tourStep].text}</p>
+            <div>
+              <button type="button" className="meme-editor-secondary" onClick={() => setTourStep(-1)}>Close</button>
+              <button type="button" className="meme-editor-secondary" disabled={tourStep === 0} onClick={() => setTourStep((current) => current - 1)}>Back</button>
+              <button type="button" onClick={() => setTourStep((current) => current + 1 >= GUIDED_TOUR_STEPS.length ? -1 : current + 1)}>
+                {tourStep === GUIDED_TOUR_STEPS.length - 1 ? "Finish" : "Next"}
+              </button>
+            </div>
           </section>
         </div>
       )}

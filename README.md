@@ -73,6 +73,18 @@ common alignment guides. Extracted template colors can be applied as text
 swatches, and an editable watermark layer can be added. Social export presets
 include 1:1, 16:9, and 9:16 crops. A local, 30-state history drawer supports
 undo/redo with Ctrl/Cmd+Z and Ctrl/Cmd+Y.
+Power-user controls include a Ctrl/Cmd+K command palette, custom recorded
+macros stored in this browser with local key bindings, multi-select layer grouping and
+reordering, a pixel-coordinate/rotation/opacity inspector, configurable grid
+snapping and rulers, pan/zoom canvas navigation, and right/left/bottom property
+docking. Number keys 1–3 apply font presets, 4 applies a padded caption style,
+and 5–9 apply or clear quick filter presets.
+Eight in-memory checkpoints can restore experimental edits. Discord, Twitter/X,
+Reddit, and TikTok export profiles apply format, crop, and quality settings.
+Favorites support batch tagging with slash-separated hierarchical tag paths.
+The guided tour explains editor workflows. Search can be opened beside the
+canvas for a dual-workspace layout. Ctrl/Cmd+Shift+H (or Escape) shows and
+restores a spreadsheet-style privacy cover without changing the edit.
 The media tools also include video-to-comic-strip PNG export, a client-side
 chroma key with preview color sampling, image/video comparison stitching, and
 short-video sound-effect mixing. Comparison media and audio are local-only and

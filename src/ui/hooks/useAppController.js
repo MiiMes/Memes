@@ -74,6 +74,7 @@ export function useAppController() {
   const sharedHashRef = useRef(globalThis.location?.hash ?? "");
   const [query, setQuery] = useState(route.draftQuery);
   const [submittedQuery, setSubmittedQuery] = useState(route.query);
+  const [editorSearchEnabled, setEditorSearchEnabled] = useState(false);
   const [kind, setKindState] = useState(route.kind);
   const [locale, setLocaleState] = useState(route.locale);
   const [providers, setProviders] = useState(route.providers);
@@ -163,6 +164,10 @@ export function useAppController() {
       semanticSearch: route.semanticSearch,
     });
   }, [route]);
+
+  useEffect(() => {
+    if (page !== "editor") setEditorSearchEnabled(false);
+  }, [page]);
 
   useEffect(() => {
     if (skipRouteSyncRef.current) {
@@ -296,7 +301,7 @@ export function useAppController() {
     categoriesQuery,
     apiQueryResult,
   } = useProviderQueries({
-    page,
+    page: page === "editor" && editorSearchEnabled ? "search" : page,
     providers,
     submittedQuery,
     kind,
@@ -358,6 +363,28 @@ export function useAppController() {
         paginationMode,
       });
     }
+  }
+
+  function submitEditorSearch(event) {
+    event.preventDefault();
+    const term = query.trim();
+    if (!term) return;
+    rememberSearch(term);
+    recordHistory({
+      action: "search",
+      query: term,
+      kind,
+      locale,
+      providers,
+      giphyRating,
+      tenorContentFilter,
+      giphyRemoveLowContrast,
+      resultsLayout,
+      paginationMode,
+    });
+    setSubmittedQuery(term);
+    setResultsPageIndex(0);
+    setEditorSearchEnabled(true);
   }
 
   function chooseSearch(term, provider, searchKind = kind) {
@@ -687,7 +714,8 @@ export function useAppController() {
     openEditor, openDraftInEditor, closeEditor,
     trendingSearchTerms, trendingSearchErrors, visibleCategories, categoriesQuery,
     apiAction, setApiAction, apiQuery, setApiQuery, apiQueryResult,
-    consoleRoute, consoleJson, copied, copyJson, submitSearch, chooseSearch,
+    consoleRoute, consoleJson, copied, copyJson, submitSearch, submitEditorSearch,
+    setEditorSearchEnabled, chooseSearch,
     recentSearches, recentSearchError, clearRecentSearches,
     resultsLayout, setResultsLayout, paginationMode, setPaginationMode,
     resultsPageIndex, goToPreviousResultsPage, goToNextResultsPage, repeatHistorySearch,

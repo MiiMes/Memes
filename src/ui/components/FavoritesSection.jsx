@@ -10,6 +10,7 @@ export function FavoritesSection({
   collectionsError = "",
   onCreateCollection,
   onUpdateFavorite,
+  onUpdateFavorites,
   isFavorite,
   onToggleFavorite,
   onEdit,
@@ -37,6 +38,8 @@ export function FavoritesSection({
   const [draftError, setDraftError] = useState("");
   const [backupFeedback, setBackupFeedback] = useState("");
   const [isBackingUp, setIsBackingUp] = useState(false);
+  const [selectedFavoriteKeys, setSelectedFavoriteKeys] = useState([]);
+  const [batchTagInput, setBatchTagInput] = useState("");
   const deckRef = useRef(null);
   const backupInputRef = useRef(null);
   const searchSequenceRef = useRef(0);
@@ -163,6 +166,26 @@ export function FavoritesSection({
       setActionError("Favorite details could not be saved in this browser.");
     } else {
       setActionError("");
+    }
+  }
+
+  function applyBatchTags() {
+    const newTags = [...new Set(batchTagInput.split(",").map((tag) => tag.trim()).filter(Boolean))];
+    if (!selectedFavoriteKeys.length || !newTags.length) {
+      setActionError("Select favorites and enter one or more tags first.");
+      return;
+    }
+    const updates = favorites
+      .filter((item) => selectedFavoriteKeys.includes(`${item.provider}:${item.id}`))
+      .map((item) => {
+        const tags = [...new Set([...(item.tags ?? []), ...newTags])].slice(0, 12);
+        return { item, details: { tags } };
+      });
+    const failed = !onUpdateFavorites(updates);
+    setActionError(failed ? "Some favorites could not be tagged in this browser." : "");
+    if (!failed) {
+      setSelectedFavoriteKeys([]);
+      setBatchTagInput("");
     }
   }
 
@@ -411,9 +434,43 @@ export function FavoritesSection({
       )}
       {favorites.length ? (
         visibleFavorites.length ? (
+          <>
+          <div className="favorites-batch-tags">
+            <label>
+              <input
+                type="checkbox"
+                checked={visibleFavorites.length > 0 && visibleFavorites.every((item) => selectedFavoriteKeys.includes(`${item.provider}:${item.id}`))}
+                onChange={(event) => {
+                  const visibleKeys = visibleFavorites.map((item) => `${item.provider}:${item.id}`);
+                  setSelectedFavoriteKeys((current) => event.target.checked
+                    ? [...new Set([...current, ...visibleKeys])]
+                    : current.filter((key) => !visibleKeys.includes(key)));
+                }}
+              />
+              Select visible ({selectedFavoriteKeys.length})
+            </label>
+            <input
+              value={batchTagInput}
+              onChange={(event) => setBatchTagInput(event.target.value)}
+              placeholder="Tags, e.g. Reactions/Happy, Work"
+              aria-label="Tags to add to selected favorites"
+            />
+            <button type="button" onClick={applyBatchTags} disabled={!selectedFavoriteKeys.length}>Add tags</button>
+            <small>Hierarchical tags use slash paths; filters match any level.</small>
+          </div>
           <div className="mosaic-grid">
             {visibleFavorites.map((item) => (
               <div className="favorite-tile" key={`${item.provider}-${item.id}`}>
+                <label className="favorite-batch-select">
+                  <input
+                    type="checkbox"
+                    checked={selectedFavoriteKeys.includes(`${item.provider}:${item.id}`)}
+                    onChange={(event) => setSelectedFavoriteKeys((current) => event.target.checked
+                      ? [...new Set([...current, `${item.provider}:${item.id}`])]
+                      : current.filter((key) => key !== `${item.provider}:${item.id}`))}
+                  />
+                  Select for batch tags
+                </label>
                 <MediaCard
                   item={item}
                   copyOnClick
@@ -454,6 +511,7 @@ export function FavoritesSection({
               </div>
             ))}
           </div>
+          </>
         ) : (
           <div className="empty-state favorites-empty">No favorites match these filters.</div>
         )
