@@ -1,6 +1,64 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getNextPageCursor } from "../src/ui/services/providerApi.js";
+import {
+  applyProviderFilters,
+  getNextPageCursor,
+  normalizeCategorySearchTerms,
+} from "../src/ui/services/providerApi.js";
+
+test("category subcategories normalize into selectable search terms", () => {
+  assert.deepEqual(normalizeCategorySearchTerms({
+    subcategories: [
+      {
+        name: "Sitcoms",
+        searchterm: "tv sitcoms",
+        gif: { images: { fixed_width: { url: "https://media.example/sitcoms.gif" } } },
+      },
+      { name: "   " },
+      null,
+    ],
+  }), [{
+    title: "Sitcoms",
+    query: "tv sitcoms",
+    imageUrl: "https://media.example/sitcoms.gif",
+  }]);
+  assert.deepEqual(normalizeCategorySearchTerms({ subcategories: "not-an-array" }), []);
+});
+
+test("provider content filters map only to their documented request parameters", () => {
+  const giphyUrl = applyProviderFilters(
+    new URL("https://api.giphy.com/v1/gifs/search"),
+    "giphy",
+    {
+      giphyRating: "pg-13",
+      giphyRemoveLowContrast: true,
+      tenorContentFilter: "low",
+    },
+  );
+  assert.equal(giphyUrl.searchParams.get("rating"), "pg-13");
+  assert.equal(giphyUrl.searchParams.get("remove_low_contrast"), "true");
+  assert.equal(giphyUrl.searchParams.has("contentfilter"), false);
+
+  const tenorUrl = applyProviderFilters(
+    new URL("https://tenor.googleapis.com/v2/search"),
+    "tenor",
+    {
+      giphyRating: "r",
+      giphyRemoveLowContrast: true,
+      tenorContentFilter: "high",
+    },
+  );
+  assert.equal(tenorUrl.searchParams.get("contentfilter"), "high");
+  assert.equal(tenorUrl.searchParams.has("rating"), false);
+  assert.equal(tenorUrl.searchParams.has("remove_low_contrast"), false);
+
+  const unfilteredGiphyUrl = applyProviderFilters(
+    new URL("https://api.giphy.com/v1/gifs/search"),
+    "giphy",
+    { giphyRating: "all" },
+  );
+  assert.equal(unfilteredGiphyUrl.searchParams.has("rating"), false);
+});
 
 test("GIPHY pagination advances by offset and stops at total or API limit", () => {
   assert.equal(getNextPageCursor(

@@ -1,7 +1,14 @@
 const CACHE_PREFIX = "memes-app-";
 const CACHE_NAME = `${CACHE_PREFIX}v3`;
 const REMOTE_IMAGE_CACHE = "memes-remote-images-v1";
+const PROVIDER_API_CACHE = "memes-provider-api-v1";
 const MAX_CACHED_REMOTE_IMAGES = 60;
+const MAX_CACHED_PROVIDER_PAGES = 60;
+const PROVIDER_API_HOSTS = new Set([
+  "api.giphy.com",
+  "tenor.googleapis.com",
+  "api.klipy.com",
+]);
 const APP_BASE = new URL("./", self.location.href);
 
 async function fetchRemoteImage(request) {
@@ -33,6 +40,48 @@ async function fetchRemoteImage(request) {
     if (cached) return cached;
     throw cause;
   }
+}
+
+async function fetchProviderPage(request) {
+  const response = await fetch(request);
+  if (response.ok && response.headers.get("content-type")?.includes("json")) {
+    try {
+      const cache = await caches.open(PROVIDER_API_CACHE);
+      await cache.put(request, response.clone());
+      const keys = await cache.keys();
+      if (keys.length > MAX_CACHED_PROVIDER_PAGES) {
+        await cache.delete(keys[0]);
+      }
+    } catch (cause) {
+      console.error("Could not cache provider search results for offline use.", cause);
+    }
+  }
+  return response;
+}
+
+async function getCachedProviderPage(request) {
+  try {
+    const cache = await caches.open(PROVIDER_API_CACHE);
+    const cached = await cache.match(request);
+    return cached?.ok ? cached : null;
+  } catch (cause) {
+    console.error("Could not read cached provider search results.", cause);
+    return null;
+  }
+}
+
+function unavailableProviderResponse() {
+  const message = "The provider request could not be completed. Check your connection and try again.";
+  return new Response(JSON.stringify({ message, error: { message } }), {
+    status: 503,
+    headers: {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Expose-Headers": "X-Memes-Offline-Fallback",
+      "Cache-Control": "no-store",
+      "Content-Type": "application/json",
+      "X-Memes-Offline-Fallback": "true",
+    },
+  });
 }
 
 self.addEventListener("install", (event) => {
@@ -72,6 +121,16 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   if (request.destination === "image" && url.protocol === "https:" && url.origin !== self.location.origin) {
     event.respondWith(fetchRemoteImage(request));
+    return;
+  }
+  if (url.protocol === "https:" && PROVIDER_API_HOSTS.has(url.hostname)) {
+    event.respondWith(
+      fetchProviderPage(request).catch(async (cause) => {
+        console.error("Provider request failed; checking the offline cache.", cause);
+        const cached = await getCachedProviderPage(request);
+        return cached ?? unavailableProviderResponse();
+      }),
+    );
     return;
   }
   if (url.origin !== self.location.origin) return;

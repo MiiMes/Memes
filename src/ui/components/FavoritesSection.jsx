@@ -10,6 +10,7 @@ export function FavoritesSection({
   collectionsError = "",
   onCreateCollection,
   onUpdateFavorite,
+  onUpdateFavorites,
   isFavorite,
   onToggleFavorite,
   onEdit,
@@ -17,12 +18,14 @@ export function FavoritesSection({
   onOpenDraft,
   onExportData,
   onImportData,
+  route,
+  onViewStateChange,
 }) {
   const [collectionName, setCollectionName] = useState("");
   const [actionError, setActionError] = useState("");
-  const [collectionFilter, setCollectionFilter] = useState("");
-  const [tagFilter, setTagFilter] = useState("");
-  const [libraryQuery, setLibraryQuery] = useState("");
+  const [collectionFilter, setCollectionFilter] = useState(route.collectionFilter);
+  const [tagFilter, setTagFilter] = useState(route.tagFilter);
+  const [libraryQuery, setLibraryQuery] = useState(route.favoritesQuery);
   const [semanticResults, setSemanticResults] = useState([]);
   const [semanticSearchQuery, setSemanticSearchQuery] = useState("");
   const [isSearchingByMeaning, setIsSearchingByMeaning] = useState(false);
@@ -31,12 +34,16 @@ export function FavoritesSection({
   const [deckIndex, setDeckIndex] = useState(0);
   const [deckFeedback, setDeckFeedback] = useState("");
   const [drafts, setDrafts] = useState([]);
+  const [draftsLoaded, setDraftsLoaded] = useState(false);
   const [draftError, setDraftError] = useState("");
   const [backupFeedback, setBackupFeedback] = useState("");
   const [isBackingUp, setIsBackingUp] = useState(false);
+  const [selectedFavoriteKeys, setSelectedFavoriteKeys] = useState([]);
+  const [batchTagInput, setBatchTagInput] = useState("");
   const deckRef = useRef(null);
   const backupInputRef = useRef(null);
   const searchSequenceRef = useRef(0);
+  const restoreMeaningSearchRef = useRef(false);
   const normalizedTagFilter = tagFilter.trim().toLocaleLowerCase();
   const normalizedLibraryQuery = libraryQuery.trim().toLocaleLowerCase();
   const semanticOrder = new Map(semanticResults.map((entry, index) => [entry.key, index]));
@@ -78,13 +85,39 @@ export function FavoritesSection({
     : visibleDrafts;
   const currentDeckItem = visibleFavorites[deckIndex];
 
+  function updateViewState(overrides = {}) {
+    onViewStateChange?.({
+      favoritesQuery: libraryQuery,
+      collectionFilter,
+      tagFilter,
+      semanticSearch: Boolean(semanticSearchQuery),
+      ...overrides,
+    });
+  }
+
+  useEffect(() => {
+    searchSequenceRef.current += 1;
+    setCollectionFilter(route.collectionFilter);
+    setTagFilter(route.tagFilter);
+    setLibraryQuery(route.favoritesQuery);
+    setSemanticSearchQuery(route.semanticSearch ? route.favoritesQuery.trim() : "");
+    setSemanticResults([]);
+    setIsSearchingByMeaning(false);
+    setSearchFeedback("");
+    restoreMeaningSearchRef.current = route.page === "favorites" && route.semanticSearch;
+  }, [route]);
+
   useEffect(() => {
     let active = true;
     readMemeDrafts().then((savedDrafts) => {
-      if (active) setDrafts(savedDrafts.sort((left, right) => right.updatedAt - left.updatedAt));
+      if (active) {
+        setDrafts(savedDrafts.sort((left, right) => right.updatedAt - left.updatedAt));
+        setDraftsLoaded(true);
+      }
     }).catch((cause) => {
       if (active) {
         setDraftError(`Local drafts could not be loaded. ${cause instanceof Error ? cause.message : String(cause)}`);
+        setDraftsLoaded(true);
       }
     });
     return () => {
@@ -136,6 +169,26 @@ export function FavoritesSection({
     }
   }
 
+  function applyBatchTags() {
+    const newTags = [...new Set(batchTagInput.split(",").map((tag) => tag.trim()).filter(Boolean))];
+    if (!selectedFavoriteKeys.length || !newTags.length) {
+      setActionError("Select favorites and enter one or more tags first.");
+      return;
+    }
+    const updates = favorites
+      .filter((item) => selectedFavoriteKeys.includes(`${item.provider}:${item.id}`))
+      .map((item) => {
+        const tags = [...new Set([...(item.tags ?? []), ...newTags])].slice(0, 12);
+        return { item, details: { tags } };
+      });
+    const failed = !onUpdateFavorites(updates);
+    setActionError(failed ? "Some favorites could not be tagged in this browser." : "");
+    if (!failed) {
+      setSelectedFavoriteKeys([]);
+      setBatchTagInput("");
+    }
+  }
+
   async function copyDeckItem() {
     if (!currentDeckItem) return;
     setDeckFeedback("Copying GIF…");
@@ -167,6 +220,12 @@ export function FavoritesSection({
     }
     const requestId = ++searchSequenceRef.current;
     setSemanticSearchQuery(libraryQuery.trim());
+    onViewStateChange?.({
+      favoritesQuery: libraryQuery,
+      collectionFilter,
+      tagFilter,
+      semanticSearch: true,
+    });
     setIsSearchingByMeaning(true);
     setSearchFeedback("Loading the quantized on-device model. First use downloads it from Hugging Face and caches it in this browser…");
     try {
@@ -208,6 +267,16 @@ export function FavoritesSection({
       if (requestId === searchSequenceRef.current) setIsSearchingByMeaning(false);
     }
   }
+
+  useEffect(() => {
+    if (
+      !restoreMeaningSearchRef.current ||
+      !draftsLoaded ||
+      libraryQuery.trim() !== route.favoritesQuery.trim()
+    ) return;
+    restoreMeaningSearchRef.current = false;
+    void searchLibraryByMeaning();
+  }, [draftsLoaded, drafts, favorites, libraryQuery, route]);
 
   async function exportBackup() {
     setIsBackingUp(true);
@@ -280,6 +349,9 @@ export function FavoritesSection({
       <p className="favorites-backup-note">
         Backups merge into this browser. Generated GIFs are included; local drafts and source files stay on this device.
       </p>
+      <p className="history-note">
+        A view link restores these filters, but favorites, collections, and drafts remain local to this browser.
+      </p>
       {backupFeedback && <p className="meme-editor-copy-feedback" role="status">{backupFeedback}</p>}
       <form className="favorite-collection-form" onSubmit={createCollection}>
         <label>
@@ -303,12 +375,14 @@ export function FavoritesSection({
               value={libraryQuery}
               maxLength={100}
               onChange={(event) => {
-                setLibraryQuery(event.target.value);
+                const nextQuery = event.target.value;
+                setLibraryQuery(nextQuery);
                 searchSequenceRef.current += 1;
                 setIsSearchingByMeaning(false);
                 setSemanticResults([]);
                 setSemanticSearchQuery("");
                 setSearchFeedback("");
+                updateViewState({ favoritesQuery: nextQuery, semanticSearch: false });
               }}
               placeholder="Titles, captions, providers, tags"
             />
@@ -323,7 +397,14 @@ export function FavoritesSection({
           </button>
           <label>
             <span>Collection</span>
-            <select value={collectionFilter} onChange={(event) => setCollectionFilter(event.target.value)}>
+            <select
+              value={collectionFilter}
+              onChange={(event) => {
+                const nextCollection = event.target.value;
+                setCollectionFilter(nextCollection);
+                updateViewState({ collectionFilter: nextCollection });
+              }}
+            >
               <option value="">All collections</option>
               <option value="unsorted">Unsorted</option>
               {collections.map((collection) => (
@@ -335,7 +416,11 @@ export function FavoritesSection({
             <span>Filter by tag</span>
             <input
               value={tagFilter}
-              onChange={(event) => setTagFilter(event.target.value)}
+              onChange={(event) => {
+                const nextTag = event.target.value;
+                setTagFilter(nextTag);
+                updateViewState({ tagFilter: nextTag });
+              }}
               placeholder="Search tags"
             />
           </label>
@@ -349,9 +434,43 @@ export function FavoritesSection({
       )}
       {favorites.length ? (
         visibleFavorites.length ? (
+          <>
+          <div className="favorites-batch-tags">
+            <label>
+              <input
+                type="checkbox"
+                checked={visibleFavorites.length > 0 && visibleFavorites.every((item) => selectedFavoriteKeys.includes(`${item.provider}:${item.id}`))}
+                onChange={(event) => {
+                  const visibleKeys = visibleFavorites.map((item) => `${item.provider}:${item.id}`);
+                  setSelectedFavoriteKeys((current) => event.target.checked
+                    ? [...new Set([...current, ...visibleKeys])]
+                    : current.filter((key) => !visibleKeys.includes(key)));
+                }}
+              />
+              Select visible ({selectedFavoriteKeys.length})
+            </label>
+            <input
+              value={batchTagInput}
+              onChange={(event) => setBatchTagInput(event.target.value)}
+              placeholder="Tags, e.g. Reactions/Happy, Work"
+              aria-label="Tags to add to selected favorites"
+            />
+            <button type="button" onClick={applyBatchTags} disabled={!selectedFavoriteKeys.length}>Add tags</button>
+            <small>Hierarchical tags use slash paths; filters match any level.</small>
+          </div>
           <div className="mosaic-grid">
             {visibleFavorites.map((item) => (
               <div className="favorite-tile" key={`${item.provider}-${item.id}`}>
+                <label className="favorite-batch-select">
+                  <input
+                    type="checkbox"
+                    checked={selectedFavoriteKeys.includes(`${item.provider}:${item.id}`)}
+                    onChange={(event) => setSelectedFavoriteKeys((current) => event.target.checked
+                      ? [...new Set([...current, `${item.provider}:${item.id}`])]
+                      : current.filter((key) => key !== `${item.provider}:${item.id}`))}
+                  />
+                  Select for batch tags
+                </label>
                 <MediaCard
                   item={item}
                   copyOnClick
@@ -392,6 +511,7 @@ export function FavoritesSection({
               </div>
             ))}
           </div>
+          </>
         ) : (
           <div className="empty-state favorites-empty">No favorites match these filters.</div>
         )

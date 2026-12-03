@@ -1,8 +1,27 @@
 import { GIPHY_LANGUAGES, PROVIDER_CONFIG, PROVIDER_NAMES } from "../constants/appConstants.js";
 import { getLogicalRoute } from "../utils/routes.js";
 
+let giphyKeyIndex = 0;
+
+function shouldRotateGiphyKey(status, keyCount) {
+  return keyCount > 1 &&
+    (status === 401 || status === 403 || status === 429 || status >= 500);
+}
+
+function giphyRetryDelay(response, attempt) {
+  const retryAfter = response.headers.get("retry-after");
+  const retryAfterSeconds = Number(retryAfter);
+  const retryAfterDate = retryAfter ? Date.parse(retryAfter) : NaN;
+  const serverDelay = Number.isFinite(retryAfterSeconds)
+    ? retryAfterSeconds * 1000
+    : Number.isFinite(retryAfterDate)
+      ? retryAfterDate - Date.now()
+      : 0;
+  return Math.min(10000, Math.max(serverDelay, 250 * (2 ** attempt)));
+}
+
 export function providerIsConfigured(provider) {
-  if (provider === "giphy") return Boolean(PROVIDER_CONFIG.giphy.key);
+  if (provider === "giphy") return PROVIDER_CONFIG.giphy.keys.length > 0;
   if (provider === "tenor") {
     return Boolean(PROVIDER_CONFIG.tenor.key && PROVIDER_CONFIG.tenor.clientKey);
   }
@@ -110,6 +129,28 @@ function normalizeKlipy(item, kind) {
   };
 }
 
+export function normalizeCategorySearchTerms(item) {
+  const entries = item.subcategories ?? item.search_terms ?? item.searchTerms ?? [];
+  if (!Array.isArray(entries)) return [];
+
+  return entries.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const query = String(
+      entry.searchterm ?? entry.query ?? entry.name ?? entry.category ?? entry.slug ?? "",
+    ).trim();
+    if (!query) return [];
+    return [{
+      title: entry.name ?? entry.searchterm ?? entry.query ?? entry.category ?? entry.slug ?? query,
+      query,
+      imageUrl:
+        entry.gif?.images?.fixed_width?.url ??
+        entry.image ??
+        entry.preview_url ??
+        "",
+    }];
+  });
+}
+
 function mediaItems(provider, action, payload, kind) {
   if (action === "trending-searches") {
     const terms = provider === "giphy"
@@ -135,6 +176,7 @@ function mediaItems(provider, action, payload, kind) {
         item.image ??
         item.preview_url ??
         "",
+      searchTerms: normalizeCategorySearchTerms(item),
       provider,
       kind,
     }));
@@ -150,6 +192,19 @@ function mediaItems(provider, action, payload, kind) {
       ? normalizeTenor
       : (item) => normalizeKlipy(item, kind);
   return (entries ?? []).map(normalize);
+}
+
+export function applyProviderFilters(url, provider, options) {
+  if (provider === "giphy") {
+    const rating = options.giphyRating ?? "g";
+    if (rating !== "all") url.searchParams.set("rating", rating);
+    if (options.giphyRemoveLowContrast) {
+      url.searchParams.set("remove_low_contrast", "true");
+    }
+  } else if (provider === "tenor") {
+    url.searchParams.set("contentfilter", options.tenorContentFilter ?? "medium");
+  }
+  return url;
 }
 
 export function getNextPageCursor(provider, action, payload, itemCount, cursor) {
@@ -180,8 +235,8 @@ export function getNextPageCursor(provider, action, payload, itemCount, cursor) 
 function makeRequest(provider, action, options) {
   const { q, kind, locale, limit, cursor } = options;
   if (provider === "giphy") {
-    if (!PROVIDER_CONFIG.giphy.key) {
-      return { error: "Set VITE_GIPHY_API_KEY to enable GIPHY." };
+    if (!PROVIDER_CONFIG.giphy.keys.length) {
+      return { error: "Set VITE_GIPHY_API_KEY or VITE_GIPHY_API_KEYS to enable GIPHY." };
     }
     if (kind === "clip" && action !== "trending" && action !== "trending-searches") {
       return { unsupported: "GIPHY Clips in this app are available through trending only." };
@@ -197,7 +252,7 @@ function makeRequest(provider, action, options) {
           ? "/v1/clips/trending"
         : `/v1/${kind === "sticker" ? "stickers" : "gifs"}/${action === "search" ? "search" : "trending"}`;
     const url = new URL(`https://api.giphy.com${path}`);
-    url.searchParams.set("api_key", PROVIDER_CONFIG.giphy.key);
+    url.searchParams.set("api_key", PROVIDER_CONFIG.giphy.keys[0]);
     if (action !== "categories" && action !== "trending-searches") {
       url.searchParams.set("limit", String(limit));
     }
@@ -206,7 +261,7 @@ function makeRequest(provider, action, options) {
     }
     if (action === "search") url.searchParams.set("q", q);
     if (action === "search" || action === "trending") {
-      url.searchParams.set("rating", "g");
+      applyProviderFilters(url, provider, options);
       if (locale.includes("_")) url.searchParams.set("country_code", locale.split("_")[1]);
       if (action === "search") {
         const language = giphyLanguage(locale);
@@ -236,7 +291,7 @@ function makeRequest(provider, action, options) {
     if (locale.includes("_")) url.searchParams.set("country", locale.split("_")[1]);
     if (action !== "trending-searches") url.searchParams.set("limit", String(limit));
     if (cursor != null && String(cursor)) url.searchParams.set("pos", String(cursor));
-    url.searchParams.set("contentfilter", "medium");
+    applyProviderFilters(url, provider, options);
     if (action === "trending-searches") url.searchParams.set("type", "trending");
     if (action === "search") {
       url.searchParams.set("q", q);
@@ -284,60 +339,97 @@ export async function requestProvider(provider, action, options, logRequest) {
     return { items: [], raw: { error: message }, error: message };
   }
 
-  const startedAt = performance.now();
-  let status = "network error";
-  try {
-    const response = await fetch(request.url, { signal: AbortSignal.timeout(12000) });
-    status = response.status;
-    const payload = await response.json();
-    if (!response.ok) {
-      throw new Error(
-        payload.message ??
-        payload.meta?.msg ??
-        payload.error?.message ??
-        `${PROVIDER_NAMES[provider]} returned HTTP ${response.status}.`,
-      );
+  const giphyKeys = provider === "giphy" ? PROVIDER_CONFIG.giphy.keys : [];
+  const attemptCount = giphyKeys.length || 1;
+  const firstKeyIndex = giphyKeys.length ? giphyKeyIndex % giphyKeys.length : 0;
+
+  for (let attempt = 0; attempt < attemptCount; attempt += 1) {
+    const keyIndex = (firstKeyIndex + attempt) % attemptCount;
+    const url = new URL(request.url);
+    if (giphyKeys.length) {
+      url.searchParams.set("api_key", giphyKeys[keyIndex]);
+      giphyKeyIndex = keyIndex;
     }
-    const items = mediaItems(provider, action, payload, options.kind);
-    const nextCursor = getNextPageCursor(
-      provider,
-      action,
-      payload,
-      items.length,
-      options.cursor,
-    );
-    logRequest({
-      requestId,
+
+    const startedAt = performance.now();
+    let status = "network error";
+    let giphyKeyRotationAllowed = false;
+    const attemptRequestId = attemptCount > 1 ? `${requestId}-${attempt + 1}` : requestId;
+    const logAttempt = (itemCount, error) => logRequest({
+      requestId: attemptRequestId,
       time: new Date().toISOString(),
       provider,
       route: logicalRoute,
-      endpoint: safeRequestUrl(request.url.href),
+      endpoint: safeRequestUrl(url.href),
       status,
       durationMs: Math.round(performance.now() - startedAt),
-      itemCount: items.length,
-      error: "",
+      itemCount,
+      error,
     });
-    return {
-      items,
-      raw: payload,
-      endpoint: safeRequestUrl(request.url.href),
-      ...(nextCursor !== undefined ? { nextCursor } : {}),
-    };
-  } catch (cause) {
-    const message = cause instanceof Error ? cause.message : String(cause);
-    logRequest({
-      requestId,
-      time: new Date().toISOString(),
-      provider,
-      route: logicalRoute,
-      endpoint: safeRequestUrl(request.url.href),
-      status,
-      durationMs: Math.round(performance.now() - startedAt),
-      itemCount: 0,
-      error: message,
-    });
-    return { items: [], raw: { error: message }, error: message, endpoint: safeRequestUrl(request.url.href) };
+
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
+      status = response.status;
+      giphyKeyRotationAllowed =
+        provider === "giphy" &&
+        response.headers.get("X-Memes-Offline-Fallback") !== "true" &&
+        shouldRotateGiphyKey(response.status, giphyKeys.length);
+      let payload;
+      try {
+        payload = await response.json();
+      } catch (cause) {
+        if (response.ok) throw cause;
+        payload = {};
+      }
+      if (!response.ok) {
+        const message =
+          payload.message ??
+          payload.meta?.msg ??
+          payload.error?.message ??
+          `${PROVIDER_NAMES[provider]} returned HTTP ${response.status}.`;
+        if (giphyKeyRotationAllowed) {
+          if (attempt < attemptCount - 1) {
+            logAttempt(0, message);
+            await new Promise((resolve) =>
+              setTimeout(resolve, giphyRetryDelay(response, attempt)),
+            );
+            giphyKeyIndex = (keyIndex + 1) % giphyKeys.length;
+            continue;
+          }
+          giphyKeyIndex = (firstKeyIndex + 1) % giphyKeys.length;
+        }
+        logAttempt(0, message);
+        return {
+          items: [],
+          raw: { error: message },
+          error: message,
+          endpoint: safeRequestUrl(url.href),
+        };
+      }
+
+      const items = mediaItems(provider, action, payload, options.kind);
+      const nextCursor = getNextPageCursor(
+        provider,
+        action,
+        payload,
+        items.length,
+        options.cursor,
+      );
+      logAttempt(items.length, "");
+      return {
+        items,
+        raw: payload,
+        endpoint: safeRequestUrl(url.href),
+        ...(nextCursor !== undefined ? { nextCursor } : {}),
+      };
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      logAttempt(0, message);
+      return { items: [], raw: { error: message }, error: message, endpoint: safeRequestUrl(url.href) };
+    }
   }
+
+  throw new Error("GIPHY key rotation finished without a response.");
 }
 
 export async function requestProviders({
@@ -349,6 +441,9 @@ export async function requestProviders({
   logRequest,
   cursors = {},
   limit = 30,
+  giphyRating = "g",
+  tenorContentFilter = "medium",
+  giphyRemoveLowContrast = false,
 }) {
   const entries = await Promise.all(
     providers.map(async (provider) => [
@@ -359,6 +454,9 @@ export async function requestProviders({
         locale,
         limit,
         cursor: cursors[provider],
+        giphyRating,
+        tenorContentFilter,
+        giphyRemoveLowContrast,
       }, logRequest),
     ]),
   );

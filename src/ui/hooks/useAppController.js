@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  PROVIDERS,
   TRENDING_SEARCH_PROVIDERS,
 } from "../constants/appConstants.js";
 import { getLogicalRoute } from "../utils/routes.js";
 import { useFavorites } from "./useFavorites.js";
 import { useHashRoute } from "./useHashRoute.js";
 import { useProviderQueries } from "./useProviderQueries.js";
+import { useHistory } from "./useHistory.jsx";
 import { rankSimilarMedia } from "../services/visualSimilarity.js";
-import { readMemeShareFromHash } from "../services/memeShare.js";
+import { mergeProviderPages } from "../services/mergeProviderPages.js";
+import {
+  decryptMemeShareToken,
+  readMemeShareFromHash,
+} from "../services/memeShare.js";
+import { getSearchSuggestions } from "../services/searchAssist.js";
 
-const RECENT_SEARCHES_KEY = "memes:recent-searches:v1";
+const RECENT_SEARCHES_KEY = "memes:recent-searches:v2";
+const LEGACY_RECENT_SEARCHES_KEY = "memes:recent-searches:v1";
 
 function readEditorSourceFromHash() {
   const query = globalThis.location?.hash?.split("?").slice(1).join("?") ?? "";
@@ -34,24 +40,37 @@ function readEditorSourceFromHash() {
 
 function loadRecentSearches() {
   try {
-    const saved = globalThis.localStorage.getItem(RECENT_SEARCHES_KEY);
+    const saved = globalThis.localStorage.getItem(RECENT_SEARCHES_KEY) ??
+      globalThis.localStorage.getItem(LEGACY_RECENT_SEARCHES_KEY);
     const parsed = saved ? JSON.parse(saved) : [];
+    const searches = Array.isArray(parsed)
+      ? parsed.filter((term) => typeof term === "string").slice(0, 8)
+      : Array.isArray(parsed.searches)
+        ? parsed.searches.filter((term) => typeof term === "string").slice(0, 8)
+        : [];
+    const frequencies = !Array.isArray(parsed) && parsed.frequencies &&
+      typeof parsed.frequencies === "object" && !Array.isArray(parsed.frequencies)
+      ? Object.fromEntries(Object.entries(parsed.frequencies)
+        .filter(([term, count]) => typeof term === "string" && Number.isFinite(count) && count > 0)
+        .map(([term, count]) => [term, Math.floor(count)]))
+      : {};
     return {
-      searches: Array.isArray(parsed)
-        ? parsed.filter((term) => typeof term === "string").slice(0, 8)
-        : [],
+      searches,
+      frequencies,
       error: "",
     };
   } catch (cause) {
     return {
       searches: [],
+      frequencies: {},
       error: `Recent searches could not be loaded. ${cause instanceof Error ? cause.message : ""}`,
     };
   }
 }
 
 export function useAppController() {
-  const { page, navigate } = useHashRoute();
+  const { page, route, navigate, navigateToHash } = useHashRoute();
+  const { recordHistory } = useHistory();
   const [sharedMeme] = useState(readMemeShareFromHash);
   const {
     favorites, favoritesError, isFavorite, toggleFavorite,
@@ -61,25 +80,40 @@ export function useAppController() {
   const [editorItem, setEditorItem] = useState(() =>
     sharedMeme.item ?? readEditorSourceFromHash(),
   );
+  const [editorInitialCaption, setEditorInitialCaption] = useState(null);
   const [editorSettings, setEditorSettings] = useState(sharedMeme.settings);
+  const [encryptedShareToken, setEncryptedShareToken] = useState(sharedMeme.encryptedToken ?? "");
   const [editorFile, setEditorFile] = useState(null);
   const [editorDraft, setEditorDraft] = useState(null);
   const [fileOpenError, setFileOpenError] = useState(sharedMeme.error);
-  const [editorReturnPage, setEditorReturnPage] = useState("home");
+  const [editorReturnHash, setEditorReturnHash] = useState("#/");
   const sharedHashRef = useRef(globalThis.location?.hash ?? "");
-  const [query, setQuery] = useState("");
-  const [submittedQuery, setSubmittedQuery] = useState("");
-  const [kind, setKind] = useState("gif");
-  const [locale, setLocale] = useState("en_US");
-  const [providers, setProviders] = useState([...PROVIDERS]);
+  const [query, setQuery] = useState(route.draftQuery);
+  const [submittedQuery, setSubmittedQuery] = useState(route.query);
+  const [editorSearchEnabled, setEditorSearchEnabled] = useState(false);
+  const [kind, setKindState] = useState(route.kind);
+  const [locale, setLocaleState] = useState(route.locale);
+  const [providers, setProviders] = useState(route.providers);
+  const [giphyRating, setGiphyRatingState] = useState(route.giphyRating);
+  const [tenorContentFilter, setTenorContentFilterState] = useState(route.tenorContentFilter);
+  const [giphyRemoveLowContrast, setGiphyRemoveLowContrastState] = useState(
+    route.giphyRemoveLowContrast,
+  );
   const [logs, setLogs] = useState([]);
-  const [apiAction, setApiAction] = useState("search");
-  const [apiQuery, setApiQuery] = useState("hello");
-  const [apiRunId, setApiRunId] = useState(0);
+  const [apiAction, setApiAction] = useState(route.apiAction);
+  const [apiQuery, setApiQuery] = useState(route.apiQuery);
+  const [apiRunId, setApiRunId] = useState(route.apiRunId);
   const [copied, setCopied] = useState(false);
-  const [resultsLayout, setResultsLayout] = useState("providers");
-  const [paginationMode, setPaginationMode] = useState("infinite");
-  const [resultsPageIndex, setResultsPageIndex] = useState(0);
+  const [resultsLayout, setResultsLayout] = useState(route.resultsLayout);
+  const [paginationMode, setPaginationModeState] = useState(route.paginationMode);
+  const [favoritesView, setFavoritesView] = useState(() => ({
+    favoritesQuery: route.favoritesQuery,
+    collectionFilter: route.collectionFilter,
+    tagFilter: route.tagFilter,
+    semanticSearch: route.semanticSearch,
+  }));
+  const [viewLinkFeedback, setViewLinkFeedback] = useState("");
+  const [resultsPageIndex, setResultsPageIndex] = useState(route.resultsPageIndex);
   const [similarityState, setSimilarityState] = useState({
     reference: null,
     results: [],
@@ -88,8 +122,122 @@ export function useAppController() {
     skipped: 0,
   });
   const similarityRequestRef = useRef(0);
+  const skipRouteSyncRef = useRef(true);
+  const initialShareRecordedRef = useRef(false);
   const [recentSearchState, setRecentSearchState] = useState(loadRecentSearches);
-  const { searches: recentSearches, error: recentSearchError } = recentSearchState;
+  const { searches: recentSearches, frequencies: searchFrequencies, error: recentSearchError } = recentSearchState;
+  const searchSuggestions = useMemo(
+    () => getSearchSuggestions(query, recentSearches, searchFrequencies),
+    [query, recentSearches, searchFrequencies],
+  );
+
+  function setKind(nextKind) {
+    setKindState(nextKind);
+    setResultsPageIndex(0);
+  }
+
+  function setLocale(nextLocale) {
+    setLocaleState(nextLocale);
+    setResultsPageIndex(0);
+  }
+
+  function setGiphyRating(nextRating) {
+    setGiphyRatingState(nextRating);
+    setResultsPageIndex(0);
+  }
+
+  function setTenorContentFilter(nextFilter) {
+    setTenorContentFilterState(nextFilter);
+    setResultsPageIndex(0);
+  }
+
+  function setGiphyRemoveLowContrast(nextValue) {
+    setGiphyRemoveLowContrastState(nextValue);
+    setResultsPageIndex(0);
+  }
+
+  function setPaginationMode(nextMode) {
+    setPaginationModeState(nextMode);
+    setResultsPageIndex(0);
+  }
+
+  useEffect(() => {
+    skipRouteSyncRef.current = true;
+    setQuery(route.draftQuery);
+    setSubmittedQuery(route.query);
+    setKindState(route.kind);
+    setLocaleState(route.locale);
+    setProviders(route.providers);
+    setGiphyRatingState(route.giphyRating);
+    setTenorContentFilterState(route.tenorContentFilter);
+    setGiphyRemoveLowContrastState(route.giphyRemoveLowContrast);
+    setResultsLayout(route.resultsLayout);
+    setPaginationModeState(route.paginationMode);
+    setResultsPageIndex(route.resultsPageIndex);
+    setApiAction(route.apiAction);
+    setApiQuery(route.apiQuery);
+    setApiRunId(route.apiRunId);
+    setFavoritesView({
+      favoritesQuery: route.favoritesQuery,
+      collectionFilter: route.collectionFilter,
+      tagFilter: route.tagFilter,
+      semanticSearch: route.semanticSearch,
+    });
+  }, [route]);
+
+  useEffect(() => {
+    if (page !== "editor") setEditorSearchEnabled(false);
+  }, [page]);
+
+  useEffect(() => {
+    if (skipRouteSyncRef.current) {
+      skipRouteSyncRef.current = false;
+      return;
+    }
+    if (route.page === "editor") return;
+    navigate(route.page, {
+      query: route.page === "search" ? submittedQuery : "",
+      draftQuery: route.page === "home" || route.page === "search" ? query : "",
+      kind,
+      locale,
+      providers,
+      giphyRating,
+      tenorContentFilter,
+      giphyRemoveLowContrast,
+      resultsLayout,
+      paginationMode,
+      resultsPageIndex,
+      ...favoritesView,
+      apiAction,
+      apiQuery,
+      apiRunId,
+    }, { replace: true });
+  }, [
+    apiAction,
+    apiQuery,
+    apiRunId,
+    favoritesView,
+    kind,
+    locale,
+    giphyRating,
+    tenorContentFilter,
+    giphyRemoveLowContrast,
+    navigate,
+    paginationMode,
+    providers,
+    query,
+    resultsPageIndex,
+    resultsLayout,
+    route.page,
+    submittedQuery,
+  ]);
+
+  useEffect(() => {
+    if (sharedMeme.item && !initialShareRecordedRef.current) {
+      initialShareRecordedRef.current = true;
+      recordHistory({ action: "shared", item: sharedMeme.item });
+    }
+  }, [recordHistory, sharedMeme.item]);
 
   useEffect(() => {
     function handleSharedHash() {
@@ -97,25 +245,45 @@ export function useAppController() {
       if (hash === sharedHashRef.current) return;
       sharedHashRef.current = hash;
       const shared = readMemeShareFromHash(hash);
-      if (!shared.item && !shared.error) return;
+      if (!shared.item && !shared.error && !shared.encryptedToken) return;
+      if (shared.item) recordHistory({ action: "shared", item: shared.item });
       setEditorItem(shared.item);
       setEditorSettings(shared.settings);
+      setEditorInitialCaption(null);
+      setEncryptedShareToken(shared.encryptedToken ?? "");
       setEditorFile(null);
       setEditorDraft(null);
       setFileOpenError(shared.error);
-      setEditorReturnPage("home");
+      setEditorReturnHash("#/");
     }
     globalThis.addEventListener("hashchange", handleSharedHash);
     return () => globalThis.removeEventListener("hashchange", handleSharedHash);
-  }, []);
+  }, [recordHistory]);
+
+  const unlockEncryptedShare = useCallback(async (password) => {
+    try {
+      const shared = await decryptMemeShareToken(encryptedShareToken, password);
+      setEditorItem(shared.item);
+      setEditorSettings(shared.settings);
+      setEncryptedShareToken("");
+      setFileOpenError("");
+      setEditorReturnHash("#/");
+      recordHistory({ action: "shared", item: shared.item });
+      return true;
+    } catch (cause) {
+      setFileOpenError(`Encrypted share could not be opened. ${cause instanceof Error ? cause.message : String(cause)}`);
+      return false;
+    }
+  }, [encryptedShareToken, recordHistory]);
 
   const openLocalFile = useCallback((file) => {
     setFileOpenError("");
     setEditorItem(null);
     setEditorSettings(null);
+    setEditorInitialCaption(null);
     setEditorFile(file);
     setEditorDraft(null);
-    setEditorReturnPage(page === "editor" ? "home" : page);
+    setEditorReturnHash(page === "editor" ? "#/" : globalThis.location.hash || "#/");
     navigate("editor");
   }, [navigate, page]);
 
@@ -155,11 +323,14 @@ export function useAppController() {
     categoriesQuery,
     apiQueryResult,
   } = useProviderQueries({
-    page,
+    page: page === "editor" && editorSearchEnabled ? "search" : page,
     providers,
     submittedQuery,
     kind,
     locale,
+    giphyRating,
+    tenorContentFilter,
+    giphyRemoveLowContrast,
     apiRunId,
     apiAction,
     apiQuery,
@@ -167,39 +338,172 @@ export function useAppController() {
   });
 
   useEffect(() => {
-    setResultsPageIndex(0);
-  }, [submittedQuery, kind, locale, providers]);
+    if ((page !== "home" && page !== "search") || paginationMode !== "paged") return;
+    const pageCount = mediaQuery.data?.pages?.length ?? 0;
+    if (resultsPageIndex < pageCount || mediaQuery.isFetchingNextPage) return;
+    if (mediaQuery.hasNextPage) {
+      void mediaQuery.fetchNextPage();
+    } else if (pageCount) {
+      setResultsPageIndex(pageCount - 1);
+    }
+  }, [
+    mediaQuery.data?.pages?.length,
+    mediaQuery.fetchNextPage,
+    mediaQuery.hasNextPage,
+    mediaQuery.isFetchingNextPage,
+    page,
+    paginationMode,
+    resultsPageIndex,
+  ]);
 
   function submitSearch(event) {
     event.preventDefault();
     const term = query.trim();
     if (term) {
-      setSubmittedQuery(term);
       rememberSearch(term);
+      recordHistory({
+        action: "search",
+        query: term,
+        kind,
+        locale,
+        providers,
+        giphyRating,
+        tenorContentFilter,
+        giphyRemoveLowContrast,
+        resultsLayout,
+        paginationMode,
+      });
+      navigate("search", {
+        query: term,
+        kind,
+        locale,
+        providers,
+        giphyRating,
+        tenorContentFilter,
+        giphyRemoveLowContrast,
+        resultsLayout,
+        paginationMode,
+      });
     }
   }
 
-  function chooseSearch(term, provider) {
-    if (provider) setProviders([provider]);
-    setQuery(term);
-    setSubmittedQuery(term);
+  function submitEditorSearch(event) {
+    event.preventDefault();
+    const term = query.trim();
+    if (!term) return;
     rememberSearch(term);
-    navigate("home");
+    recordHistory({
+      action: "search",
+      query: term,
+      kind,
+      locale,
+      providers,
+      giphyRating,
+      tenorContentFilter,
+      giphyRemoveLowContrast,
+      resultsLayout,
+      paginationMode,
+    });
+    setSubmittedQuery(term);
+    setResultsPageIndex(0);
+    setEditorSearchEnabled(true);
+  }
+
+  function chooseSearch(term, provider, searchKind = kind) {
+    const selectedProviders = provider ? [provider] : providers;
+    rememberSearch(term);
+    recordHistory({
+      action: "search",
+      query: term,
+      kind: searchKind,
+      locale,
+      providers: selectedProviders,
+      giphyRating,
+      tenorContentFilter,
+      giphyRemoveLowContrast,
+      resultsLayout,
+      paginationMode,
+    });
+    navigate("search", {
+      query: term,
+      kind: searchKind,
+      locale,
+      providers: selectedProviders,
+      giphyRating,
+      tenorContentFilter,
+      giphyRemoveLowContrast,
+      resultsLayout,
+      paginationMode,
+    });
+  }
+
+  function repeatHistorySearch(entry) {
+    const term = String(entry.query ?? "").trim();
+    if (!term) return;
+    const searchKind = entry.kind || kind;
+    const searchLocale = entry.locale || locale;
+    const selectedProviders = Array.isArray(entry.providers) ? entry.providers : providers;
+    const searchGiphyRating = entry.giphyRating || giphyRating;
+    const searchTenorContentFilter = entry.tenorContentFilter || tenorContentFilter;
+    const searchGiphyRemoveLowContrast = entry.giphyRemoveLowContrast ?? giphyRemoveLowContrast;
+    const searchLayout = entry.resultsLayout || resultsLayout;
+    const searchPagination = entry.paginationMode || paginationMode;
+    setKind(searchKind);
+    setLocale(searchLocale);
+    setProviders(selectedProviders);
+    setGiphyRating(searchGiphyRating);
+    setTenorContentFilter(searchTenorContentFilter);
+    setGiphyRemoveLowContrast(searchGiphyRemoveLowContrast);
+    setResultsLayout(searchLayout);
+    setPaginationMode(searchPagination);
+    rememberSearch(term);
+    recordHistory({
+      action: "search",
+      query: term,
+      kind: searchKind,
+      locale: searchLocale,
+      providers: selectedProviders,
+      giphyRating: searchGiphyRating,
+      tenorContentFilter: searchTenorContentFilter,
+      giphyRemoveLowContrast: searchGiphyRemoveLowContrast,
+      resultsLayout: searchLayout,
+      paginationMode: searchPagination,
+    });
+    navigate("search", {
+      query: term,
+      kind: searchKind,
+      locale: searchLocale,
+      providers: selectedProviders,
+      giphyRating: searchGiphyRating,
+      tenorContentFilter: searchTenorContentFilter,
+      giphyRemoveLowContrast: searchGiphyRemoveLowContrast,
+      resultsLayout: searchLayout,
+      paginationMode: searchPagination,
+    });
   }
 
   function rememberSearch(term) {
     const normalized = term.trim().replace(/\s+/g, " ");
     if (!normalized) return;
+    const frequencyKey = normalized.toLocaleLowerCase();
     const nextSearches = [
       normalized,
       ...recentSearches.filter((entry) => entry.toLocaleLowerCase() !== normalized.toLocaleLowerCase()),
     ].slice(0, 8);
+    const frequencies = Object.fromEntries(nextSearches.map((entry) => {
+      const key = entry.toLocaleLowerCase();
+      return [key, (searchFrequencies[key] ?? 0) + Number(key === frequencyKey)];
+    }));
     try {
-      globalThis.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(nextSearches));
-      setRecentSearchState({ searches: nextSearches, error: "" });
+      globalThis.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify({
+        searches: nextSearches,
+        frequencies,
+      }));
+      setRecentSearchState({ searches: nextSearches, frequencies, error: "" });
     } catch (cause) {
       setRecentSearchState({
         searches: nextSearches,
+        frequencies,
         error: `Recent searches could not be saved. ${cause instanceof Error ? cause.message : ""}`,
       });
     }
@@ -208,41 +512,47 @@ export function useAppController() {
   function clearRecentSearches() {
     try {
       globalThis.localStorage.removeItem(RECENT_SEARCHES_KEY);
-      setRecentSearchState({ searches: [], error: "" });
+      globalThis.localStorage.removeItem(LEGACY_RECENT_SEARCHES_KEY);
+      setRecentSearchState({ searches: [], frequencies: {}, error: "" });
     } catch (cause) {
       setRecentSearchState({
         searches: recentSearches,
+        frequencies: searchFrequencies,
         error: `Recent searches could not be cleared. ${cause instanceof Error ? cause.message : ""}`,
       });
     }
   }
 
-  function openEditor(item) {
+  function openEditor(item, caption = null) {
     setEditorItem(item);
     setEditorSettings(null);
+    setEditorInitialCaption(caption);
     setEditorFile(null);
     setEditorDraft(null);
-    setEditorReturnPage(page === "editor" ? "home" : page);
+    setEditorReturnHash(page === "editor" ? "#/" : globalThis.location.hash || "#/");
     navigate("editor");
   }
 
   function openDraftInEditor(draft) {
     setEditorItem(null);
     setEditorSettings(null);
+    setEditorInitialCaption(null);
     setEditorFile(null);
     setEditorDraft(draft);
-    setEditorReturnPage(page === "editor" ? "favorites" : page);
+    setEditorReturnHash(page === "editor" ? "#/favorites" : globalThis.location.hash || "#/");
     navigate("editor");
   }
 
   function closeEditor() {
     setEditorSettings(null);
+    setEditorInitialCaption(null);
     setEditorFile(null);
     setEditorDraft(null);
-    navigate(editorReturnPage);
+    navigateToHash(editorReturnHash);
   }
 
   function toggleProvider(provider) {
+    setResultsPageIndex(0);
     setProviders((current) =>
       current.includes(provider)
         ? current.filter((entry) => entry !== provider)
@@ -267,6 +577,11 @@ export function useAppController() {
       }];
     }));
   }, [mediaQuery.data, providers]);
+
+  const unifiedItems = useMemo(
+    () => mergeProviderPages(mediaQuery.data?.pages ?? [], providers),
+    [mediaQuery.data, providers],
+  );
 
   const pagedResults = useMemo(() => {
     const pages = mediaQuery.data?.pages ?? [];
@@ -415,20 +730,37 @@ export function useAppController() {
     }
   }
 
+  async function copyCurrentViewLink() {
+    try {
+      if (typeof navigator.clipboard?.writeText !== "function") {
+        throw new Error("Clipboard access is unavailable in this browser.");
+      }
+      await navigator.clipboard.writeText(globalThis.location.href);
+      setViewLinkFeedback("Link copied. Paste it to reopen this view.");
+    } catch (cause) {
+      setViewLinkFeedback(`Link could not be copied. ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  }
+
   return {
-    page, query, setQuery, submittedQuery, kind, setKind, locale, setLocale,
-    providers, logs, logRequest, mediaQuery, visibleResults, pagedResults,
+    page, route, query, setQuery, submittedQuery, kind, setKind, locale, setLocale,
+    giphyRating, setGiphyRating, tenorContentFilter, setTenorContentFilter,
+    giphyRemoveLowContrast, setGiphyRemoveLowContrast,
+    providers, logs, logRequest, mediaQuery, visibleResults, unifiedItems, pagedResults,
     favorites, favoritesError, isFavorite, toggleFavorite,
     favoriteFonts, favoriteFontsError, toggleFavoriteFont, exportData, importData,
     collections, collectionsError, createCollection, updateFavorite,
-    editorItem, editorSettings, editorFile, editorDraft, fileOpenError,
+    editorItem, editorSettings, editorFile, editorDraft, editorInitialCaption, fileOpenError,
+    encryptedShareToken, unlockEncryptedShare,
     openEditor, openDraftInEditor, closeEditor,
     trendingSearchTerms, trendingSearchErrors, visibleCategories, categoriesQuery,
     apiAction, setApiAction, apiQuery, setApiQuery, apiQueryResult,
-    consoleRoute, consoleJson, copied, copyJson, submitSearch, chooseSearch,
-    recentSearches, recentSearchError, clearRecentSearches,
+    consoleRoute, consoleJson, copied, copyJson, submitSearch, submitEditorSearch,
+    setEditorSearchEnabled, chooseSearch,
+    recentSearches, searchSuggestions, recentSearchError, clearRecentSearches,
     resultsLayout, setResultsLayout, paginationMode, setPaginationMode,
-    resultsPageIndex, goToPreviousResultsPage, goToNextResultsPage,
+    resultsPageIndex, goToPreviousResultsPage, goToNextResultsPage, repeatHistorySearch,
+    favoritesView, setFavoritesView, copyCurrentViewLink, viewLinkFeedback,
     similarityState, findSimilar, clearSimilarResults,
     toggleProvider, runApi: () => setApiRunId((current) => current + 1),
     clearLogs: () => setLogs([]),

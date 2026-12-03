@@ -1,12 +1,26 @@
 import { useEffect, useRef, useState } from "react";
-import { MEDIA_TYPES, PROVIDER_NAMES, PROVIDERS } from "../constants/appConstants.js";
+import {
+  GIPHY_RATINGS,
+  MEDIA_TYPES,
+  PROVIDER_NAMES,
+  PROVIDERS,
+  TENOR_CONTENT_FILTERS,
+} from "../constants/appConstants.js";
 import { copyMediaToClipboard } from "../services/clipboard.js";
+import { buildMediaAltText, recognizeLocalImageText } from "../services/mediaAccessibility.js";
+import { useHistory } from "../hooks/useHistory.jsx";
 
 export function MediaSwitch({ kind, setKind }) {
   return (
     <div className="media-switch" role="group" aria-label="Media type">
       {MEDIA_TYPES.map(([value, label]) => (
-        <button className={kind === value ? "active" : ""} key={value} onClick={() => setKind(value)}>
+        <button
+          className={kind === value ? "active" : ""}
+          key={value}
+          type="button"
+          aria-pressed={kind === value}
+          onClick={() => setKind(value)}
+        >
           {label}
         </button>
       ))}
@@ -16,7 +30,7 @@ export function MediaSwitch({ kind, setKind }) {
 
 export function ProviderFilters({ providers, onToggle, className = "" }) {
   return (
-    <div className={`provider-filters ${className}`} aria-label="Content providers">
+    <div className={`provider-filters ${className}`} role="group" aria-label="Content providers">
       <span>SEARCH WITH</span>
       {PROVIDERS.map((provider) => (
         <label className={`provider-pill ${providers.includes(provider) ? "selected" : ""}`} key={provider}>
@@ -29,6 +43,68 @@ export function ProviderFilters({ providers, onToggle, className = "" }) {
           {PROVIDER_NAMES[provider]}
         </label>
       ))}
+    </div>
+  );
+}
+
+export function MediaContentFilters({
+  providers,
+  giphyRating,
+  setGiphyRating,
+  tenorContentFilter,
+  setTenorContentFilter,
+  giphyRemoveLowContrast,
+  setGiphyRemoveLowContrast,
+}) {
+  const hasGiphy = providers.includes("giphy");
+  const hasTenor = providers.includes("tenor");
+  const hasKlipy = providers.includes("klipy");
+  if (!hasGiphy && !hasTenor && !hasKlipy) return null;
+
+  return (
+    <div className="media-content-filters" role="group" aria-label="Search and trending filters">
+      <span className="media-content-filters-heading">FILTER RESULTS</span>
+      {hasGiphy && (
+        <>
+          <label className="media-filter-select">
+            <span>GIPHY rating</span>
+            <select
+              aria-label="GIPHY rating"
+              value={giphyRating}
+              onChange={(event) => setGiphyRating(event.target.value)}
+            >
+              {GIPHY_RATINGS.map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
+          </label>
+          <label className="media-filter-checkbox">
+            <input
+              type="checkbox"
+              checked={giphyRemoveLowContrast}
+              onChange={(event) => setGiphyRemoveLowContrast(event.target.checked)}
+            />
+            Exclude low-contrast
+          </label>
+        </>
+      )}
+      {hasTenor && (
+        <label className="media-filter-select">
+          <span>Tenor content filter</span>
+          <select
+            aria-label="Tenor content filter"
+            value={tenorContentFilter}
+            onChange={(event) => setTenorContentFilter(event.target.value)}
+          >
+            {TENOR_CONTENT_FILTERS.map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {hasKlipy && (
+        <span className="media-filter-note">KLIPY has no equivalent rating filter.</span>
+      )}
     </div>
   );
 }
@@ -46,11 +122,29 @@ export function MediaCard({
   onFindSimilar,
   similarityScore,
 }) {
+  const { recordHistory } = useHistory();
   const videoRef = useRef(null);
+  const ocrSequenceRef = useRef(0);
   const copyFeedbackTimer = useRef(null);
   const [muted, setMuted] = useState(true);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState(null);
+  const [recognizedText, setRecognizedText] = useState("");
+
+  useEffect(() => {
+    setRecognizedText("");
+    ocrSequenceRef.current += 1;
+  }, [item]);
+
+  async function recognizeImageText(event) {
+    const requestId = ocrSequenceRef.current;
+    try {
+      const text = await recognizeLocalImageText(event.currentTarget);
+      if (text && requestId === ocrSequenceRef.current) setRecognizedText(text);
+    } catch {
+      if (requestId === ocrSequenceRef.current) setRecognizedText("");
+    }
+  }
 
   useEffect(() => () => window.clearTimeout(copyFeedbackTimer.current), []);
 
@@ -90,17 +184,14 @@ export function MediaCard({
       const copyFormat = await copyMediaToClipboard(item);
       const mediaName = item.kind === "sticker" ? "Sticker" : "GIF";
       const copyMessages = {
-        "rich-html": "GIF copied as rich HTML; target app support varies.",
-        "static-png": "GIF animation could not be copied; its first frame was copied as a static PNG.",
-        native: `${mediaName} bytes copied (${copyFormat.mimeType}); paste to verify.`,
-        "web-custom": `${mediaName} browser-specific data was accepted; Discord may ignore it.`,
+        "animated-embed": "GIF copied! Paste in Discord, Slack, or email.",
+        "url-only": "GIF link copied! Paste to auto-embed.",
+        "static-png": `${mediaName} copied as image!`,
       };
-      const message = copyFormat.method === "multi-format"
-        ? `Clipboard accepted ${copyFormat.formats.join(", ")}; the target app chooses which representation to paste.`
-        : copyMessages[copyFormat.method] ?? `${mediaName} copy accepted by the browser.`;
+
       showCopyFeedback({
-        tone: copyFormat.method === "web-custom" ? "error" : "success",
-        message,
+        tone: "success",
+        message: copyMessages[copyFormat.method] ?? `${mediaName} copied!`,
       });
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
@@ -109,6 +200,7 @@ export function MediaCard({
   }
 
   function handleClick() {
+    recordHistory({ action: "clicked", item });
     if (copyOnClick) {
       void copyResult();
     } else if (item.video) {
@@ -144,8 +236,9 @@ export function MediaCard({
       ? (
         <img
           src={item.imageUrl}
-          alt={item.title}
+          alt={buildMediaAltText(item, recognizedText)}
           loading="lazy"
+          onLoad={recognizeImageText}
           onError={onImageError}
         />
       )
@@ -187,7 +280,10 @@ export function MediaCard({
           aria-label={`${isFavorite ? "Remove" : "Add"} ${item.title} ${isFavorite ? "from" : "to"} favorites`}
           aria-pressed={isFavorite}
           title={isFavorite ? "Remove from favorites" : "Add to favorites"}
-          onClick={() => onToggleFavorite(item)}
+          onClick={() => {
+            recordHistory({ action: isFavorite ? "unfavorite" : "favorite", item });
+            onToggleFavorite(item);
+          }}
         >
           <span aria-hidden="true">{isFavorite ? "♥" : "♡"}</span>
         </button>
@@ -198,7 +294,10 @@ export function MediaCard({
           type="button"
           aria-label={`Edit ${item.title} as a meme`}
           title="Edit meme"
-          onClick={() => onEdit(item)}
+          onClick={() => {
+            recordHistory({ action: "edit", item });
+            onEdit(item);
+          }}
         >
           <span aria-hidden="true">✎</span>
         </button>
@@ -209,7 +308,10 @@ export function MediaCard({
           type="button"
           aria-label={`Find images similar to ${item.title}`}
           title="Find similar images"
-          onClick={() => onFindSimilar(item)}
+          onClick={() => {
+            recordHistory({ action: "similar", item });
+            onFindSimilar(item);
+          }}
         >
           <span aria-hidden="true">⌕</span>
         </button>

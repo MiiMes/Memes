@@ -31,11 +31,12 @@ jobs:
       - name: Verify provider secrets are configured
         env:
           VITE_GIPHY_API_KEY: ${{ secrets.VITE_GIPHY_API_KEY }}
+          VITE_GIPHY_API_KEYS: ${{ secrets.VITE_GIPHY_API_KEYS }}
           VITE_TENOR_API_KEY: ${{ secrets.VITE_TENOR_API_KEY }}
           VITE_TENOR_CLIENT_KEY: ${{ secrets.VITE_TENOR_CLIENT_KEY }}
           VITE_KLIPY_API_KEY: ${{ secrets.VITE_KLIPY_API_KEY }}
         run: |
-          test -n "$VITE_GIPHY_API_KEY" || { echo "Missing Actions secret: VITE_GIPHY_API_KEY" >&2; exit 1; }
+          test -n "$VITE_GIPHY_API_KEY$VITE_GIPHY_API_KEYS" || { echo "Missing Actions secret: VITE_GIPHY_API_KEY or VITE_GIPHY_API_KEYS" >&2; exit 1; }
           test -n "$VITE_TENOR_API_KEY" || { echo "Missing Actions secret: VITE_TENOR_API_KEY" >&2; exit 1; }
           test -n "$VITE_KLIPY_API_KEY" || { echo "Missing Actions secret: VITE_KLIPY_API_KEY" >&2; exit 1; }
           
@@ -45,6 +46,7 @@ jobs:
           VITE_BRANCH_NAME: ${{ github.ref_name }}
           VITE_COMMIT_HASH: ${{ github.sha }}
           VITE_GIPHY_API_KEY: ${{ secrets.VITE_GIPHY_API_KEY }}
+          VITE_GIPHY_API_KEYS: ${{ secrets.VITE_GIPHY_API_KEYS }}
           VITE_TENOR_API_KEY: ${{ secrets.VITE_TENOR_API_KEY }}
           VITE_TENOR_CLIENT_KEY: ${{ secrets.VITE_TENOR_CLIENT_KEY }}
           VITE_KLIPY_API_KEY: ${{ secrets.VITE_KLIPY_API_KEY }}

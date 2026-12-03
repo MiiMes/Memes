@@ -16,6 +16,9 @@ export function useProviderQueries({
   submittedQuery,
   kind,
   locale,
+  giphyRating,
+  tenorContentFilter,
+  giphyRemoveLowContrast,
   apiRunId,
   apiAction,
   apiQuery,
@@ -23,7 +26,17 @@ export function useProviderQueries({
 }) {
   const mediaAction = submittedQuery ? "search" : "trending";
   const mediaQuery = useInfiniteQuery({
-    queryKey: ["media", mediaAction, submittedQuery, kind, locale, providers],
+    queryKey: [
+      "media",
+      mediaAction,
+      submittedQuery,
+      kind,
+      locale,
+      providers,
+      giphyRating,
+      tenorContentFilter,
+      giphyRemoveLowContrast,
+    ],
     initialPageParam: null,
     queryFn: ({ pageParam }) => {
       const activeProviders = pageParam
@@ -35,6 +48,9 @@ export function useProviderQueries({
         q: submittedQuery,
         kind,
         locale,
+        giphyRating,
+        tenorContentFilter,
+        giphyRemoveLowContrast,
         logRequest,
         cursors: pageParam ?? {},
       });
@@ -53,7 +69,7 @@ export function useProviderQueries({
       }
       return Object.keys(nextCursors).length ? nextCursors : undefined;
     },
-    enabled: page === "home",
+    enabled: page === "home" || page === "search",
   });
   const trendingQuery = useQuery({
     queryKey: ["trending-searches", locale],

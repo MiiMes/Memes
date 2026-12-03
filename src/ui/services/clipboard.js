@@ -20,16 +20,15 @@ function imageMimeType(url, knownMimeType) {
       : "";
   }
 
-  let pathname;
   try {
-    pathname = new URL(url).pathname.toLowerCase();
+    const pathname = new URL(url, globalThis.location?.origin).pathname.toLowerCase();
+    if (pathname.endsWith(".gif")) return "image/gif";
+    if (pathname.endsWith(".webp")) return "image/webp";
+    if (pathname.endsWith(".png")) return "image/png";
+    if (pathname.endsWith(".jpg") || pathname.endsWith(".jpeg")) return "image/jpeg";
   } catch {
     return "";
   }
-  if (pathname.endsWith(".gif")) return "image/gif";
-  if (pathname.endsWith(".webp")) return "image/webp";
-  if (pathname.endsWith(".png")) return "image/png";
-  if (pathname.endsWith(".jpg") || pathname.endsWith(".jpeg")) return "image/jpeg";
   return "";
 }
 
@@ -43,25 +42,24 @@ function escapeHtml(value) {
   })[character]);
 }
 
-async function createStaticPng(gifBlob, logger) {
+async function createStaticPng(blob) {
   const image = new globalThis.Image();
-  const objectUrl = globalThis.URL.createObjectURL(gifBlob);
+  const objectUrl = globalThis.URL.createObjectURL(blob);
   try {
+    image.src = objectUrl;
     if (typeof image.decode === "function") {
-      image.src = objectUrl;
       await image.decode();
     } else {
       await new Promise((resolve, reject) => {
         image.onload = resolve;
-        image.onerror = () => reject(new Error("The GIF's first frame could not be decoded."));
-        image.src = objectUrl;
+        image.onerror = () => reject(new Error("The image could not be decoded."));
       });
     }
 
     const width = image.naturalWidth;
     const height = image.naturalHeight;
     if (!width || !height || width * height > MAX_STATIC_PNG_PIXELS) {
-      throw new Error("The GIF is too large to safely copy as a static image.");
+      throw new Error("The image is too large to safely copy as a static PNG.");
     }
 
     const canvas = globalThis.document.createElement("canvas");
@@ -71,84 +69,111 @@ async function createStaticPng(gifBlob, logger) {
     if (!context) throw new Error("This browser cannot create a PNG clipboard image.");
     context.drawImage(image, 0, 0, width, height);
 
-    const pngBlob = await new Promise((resolve, reject) => {
-      canvas.toBlob((blob) => {
-        if (blob) resolve(blob);
-        else reject(new Error("The browser could not export the GIF frame as PNG."));
+    return await new Promise((resolve, reject) => {
+      canvas.toBlob((pngBlob) => {
+        if (pngBlob) resolve(pngBlob);
+        else reject(new Error("The browser could not export the frame as PNG."));
       }, "image/png");
     });
-    logger.log("GIF converted to static PNG", {
-      width,
-      height,
-      byteLength: pngBlob.size,
-      animationPreserved: false,
-    });
-    return pngBlob;
   } finally {
     globalThis.URL.revokeObjectURL(objectUrl);
   }
 }
 
-function errorDetails(error) {
-  return {
-    name: error?.name ?? "Error",
-    message: error?.message ?? String(error),
-  };
-}
+export async function copyMediaToClipboard(item) {
+  const mediaUrl = item.gifUrl || item.imageUrl;
+  if (!mediaUrl) throw new Error("This result has no media URL to copy.");
 
-function mediaLocation(url) {
-  if (typeof url === "string" && /^data:/i.test(url)) return "base64-data-url";
-  try {
-    const parsedUrl = new URL(url);
-    return `${parsedUrl.origin}${parsedUrl.pathname}`;
-  } catch {
-    return "unparseable media URL";
+  const mimeType = item.gifUrl ? "image/gif" : imageMimeType(mediaUrl, item.mimeType);
+  if (!mimeType) throw new Error("This result does not have a recognizable image format.");
+
+  const clipboard = globalThis.navigator?.clipboard;
+  const ClipboardItemConstructor = globalThis.ClipboardItem;
+
+  // 1. For hosted GIFs (Giphy, Tenor, Klipy, etc.):
+  // Omit `image/png` so Discord, Slack, Gmail, and Notion embed/unfurl the animated GIF
+  // instead of grabbing a static first-frame PNG.
+  if (mimeType === "image/gif" && !/^data:/i.test(mediaUrl)) {
+    const html = `<img src="${escapeHtml(mediaUrl)}" alt="${escapeHtml(item.title || "GIF")}">`;
+
+    if (typeof clipboard?.write === "function" && typeof ClipboardItemConstructor === "function") {
+      try {
+        await clipboard.write([
+          new ClipboardItemConstructor({
+            "text/html": new Blob([html], { type: "text/html" }),
+            "text/plain": new Blob([mediaUrl], { type: "text/plain" }),
+          }),
+        ]);
+        return { method: "animated-embed", mimeType: "image/gif" };
+      } catch {
+        // Fall through to plain-text URL copy (works in Firefox even with strict clipboard settings)
+      }
+    }
+
+    if (typeof clipboard?.writeText === "function") {
+      await clipboard.writeText(mediaUrl);
+      return { method: "url-only", mimeType: "text/plain" };
+    }
+
+    throw new Error("This browser does not allow clipboard access.");
   }
-}
 
-function createClipboardLogger(item, mediaUrl, mimeType) {
-  const consoleApi = globalThis.console;
-  consoleApi?.groupCollapsed?.(
-    `%c📋 Clipboard debug: ${item.title || "media result"}`,
-    "color: #8b5cf6; font-weight: bold",
-  );
-  consoleApi?.info?.("Media source", {
-    url: mediaLocation(mediaUrl),
-    mimeType,
-    secureContext: globalThis.isSecureContext,
-    userAgent: globalThis.navigator?.userAgent ?? "unknown",
-  });
+  // 2. For static stickers/images (PNG, JPEG, WebP) or base64 data URLs:
+  // Copy actual image bytes as `image/png` so they paste directly as image attachments.
+  if (typeof clipboard?.write !== "function" || typeof ClipboardItemConstructor !== "function") {
+    throw new Error("This browser does not support copying image data to the clipboard.");
+  }
 
-  return {
-    log(label, details) {
-      consoleApi?.info?.(`📋 ${label}`, details);
-    },
-    close() {
-      consoleApi?.groupEnd?.();
-    },
-  };
+  const pngPromise = fetch(mediaUrl, { mode: "cors" })
+    .then(async (response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.blob();
+    })
+    .then((blob) => (blob.type === "image/png" ? blob : createStaticPng(blob)));
+
+  pngPromise.catch(() => {});
+
+  try {
+    await clipboard.write([
+      new ClipboardItemConstructor({ "image/png": pngPromise }),
+    ]);
+    return { method: "static-png", mimeType: "image/png" };
+  } catch (cause) {
+    // Fallback to URL if a third-party image host blocks CORS
+    if (!/^data:/i.test(mediaUrl) && typeof clipboard.writeText === "function") {
+      await clipboard.writeText(mediaUrl);
+      return { method: "url-only", mimeType: "text/plain" };
+    }
+    throw new Error(
+      "Could not copy image bytes. Use right-click > Copy image instead.",
+      { cause },
+    );
+  }
 }
 
 export async function copyAnimatedGifToClipboard(blob) {
   if (!blob || blob.type !== "image/gif") {
     throw new Error("The generated meme is not an animated GIF.");
   }
-
   const clipboard = globalThis.navigator?.clipboard;
   const ClipboardItemConstructor = globalThis.ClipboardItem;
-  if (typeof clipboard?.write !== "function" ||
-    typeof ClipboardItemConstructor !== "function") {
+  if (typeof clipboard?.write !== "function" || typeof ClipboardItemConstructor !== "function") {
     throw new Error("This browser does not support copying animated GIFs to the clipboard.");
   }
 
-  try {
-    await clipboard.write([
-      new ClipboardItemConstructor({ "image/gif": blob }),
-    ]);
-  } catch (cause) {
-    const detail = cause instanceof Error ? ` ${cause.message}` : "";
-    throw new Error(`This browser rejected animated GIF clipboard data.${detail}`, { cause });
+  const formats = {};
+
+  if (Object.keys(formats).length > 0) {
+    try {
+      await clipboard.write([new ClipboardItemConstructor(formats)]);
+      return;
+    } catch {
+      // Fall through to static PNG fallback below
+    }
   }
+
+  const pngBlob = await createStaticPng(blob);
+  await clipboard.write([new ClipboardItemConstructor({ "image/png": pngBlob })]);
 }
 
 export async function copyPngToClipboard(blob) {
@@ -157,202 +182,16 @@ export async function copyPngToClipboard(blob) {
   }
   const clipboard = globalThis.navigator?.clipboard;
   const ClipboardItemConstructor = globalThis.ClipboardItem;
-  if (typeof clipboard?.write !== "function" ||
-    typeof ClipboardItemConstructor !== "function") {
+  if (typeof clipboard?.write !== "function" || typeof ClipboardItemConstructor !== "function") {
     throw new Error("This browser does not support copying images to the clipboard.");
   }
-  try {
-    await clipboard.write([
-      new ClipboardItemConstructor({ "image/png": blob }),
-    ]);
-  } catch (cause) {
-    const detail = cause instanceof Error ? ` ${cause.message}` : "";
-    throw new Error(`This browser rejected PNG clipboard data.${detail}`, { cause });
-  }
+  await clipboard.write([new ClipboardItemConstructor({ "image/png": blob })]);
 }
 
-export async function copyMediaToClipboard(item) {
-  const mediaUrl = item.imageUrl;
-  if (!mediaUrl) throw new Error("This result has no media URL to copy.");
-
-  const mimeType = imageMimeType(mediaUrl, item.mimeType);
-  if (!mimeType) throw new Error("This result does not have a recognizable image format.");
-
-  const clipboard = globalThis.navigator?.clipboard;
-  const ClipboardItemConstructor = globalThis.ClipboardItem;
-  const logger = createClipboardLogger(item, mediaUrl, mimeType);
-  if (!clipboard || typeof clipboard.write !== "function" ||
-    typeof ClipboardItemConstructor !== "function") {
-    logger.log("Async Clipboard API unavailable", {
-      hasClipboardWrite: typeof clipboard?.write === "function",
-      hasClipboardItem: typeof ClipboardItemConstructor === "function",
-    });
-    logger.close();
-    throw new Error("This browser does not expose the Clipboard API required for media copying.");
+export async function copyImageToClipboard(blob) {
+  if (!blob?.type.startsWith("image/")) {
+    throw new Error("Choose an image to copy to the clipboard.");
   }
-
-  const errors = [];
-  let fetchError;
-  let imageBlob;
-  let staticPngBlob;
-  const getImageBlob = () => {
-    if (!imageBlob) {
-      imageBlob = fetch(mediaUrl)
-        .then(async (response) => {
-          if (!response.ok) throw new Error(`Media request returned HTTP ${response.status}.`);
-          const blob = await response.blob();
-          const blobType = blob.type?.split(";")[0].toLowerCase();
-          if (blobType && blobType !== mimeType) {
-            throw new Error(`Expected ${mimeType} but received ${blobType}.`);
-          }
-          if (!blobType?.startsWith("image/")) {
-            throw new Error("The result URL did not return a recognizable image.");
-          }
-          logger.log("Media fetched", {
-            byteLength: blob.size,
-            responseMimeType: blobType,
-          });
-          return blob;
-        })
-        .catch((error) => {
-          fetchError = error;
-          logger.log("Media fetch failed", errorDetails(error));
-          throw error;
-        });
-      imageBlob.catch(() => {});
-    }
-    return imageBlob;
-  };
-  const getStaticPngBlob = () => {
-    if (!staticPngBlob) {
-      staticPngBlob = getImageBlob().then((blob) => createStaticPng(blob, logger));
-    }
-    return staticPngBlob;
-  };
-
-  const supports = (format) => {
-    if (typeof ClipboardItemConstructor.supports !== "function") return "unknown";
-    try {
-      return ClipboardItemConstructor.supports(format);
-    } catch (error) {
-      logger.log(`Format support check failed: ${format}`, errorDetails(error));
-      return false;
-    }
-  };
-  const customMimeType = `web ${mimeType}`;
-  const customFormatSupport = supports(customMimeType);
-  const nativeFormatSupport = supports(mimeType);
-  const pngFormatSupport = supports("image/png");
-  const richHtmlSupport = supports("text/html");
-  logger.log("Clipboard format support", {
-    native: { format: mimeType, supported: nativeFormatSupport },
-    custom: { format: customMimeType, supported: customFormatSupport },
-    staticImageFallback: { format: "image/png", supported: pngFormatSupport },
-    richHtml: { format: "text/html", supported: richHtmlSupport },
-  });
-
-  const writeCandidate = async (label, formats, result) => {
-    try {
-      const clipboardItem = new ClipboardItemConstructor(formats);
-      await clipboard.write([clipboardItem]);
-      logger.log(`${label} accepted by browser`, {
-        formats: Object.keys(formats),
-        note: "Clipboard API acceptance does not verify that another app can paste this representation.",
-      });
-      return result;
-    } catch (error) {
-      errors.push(error);
-      logger.log(`${label} rejected`, errorDetails(error));
-      return null;
-    }
-  };
-
-  try {
-    if (mimeType === "image/gif") {
-      const formats = {
-        "text/plain": new Blob([mediaUrl], { type: "text/plain" }),
-      };
-      if (richHtmlSupport !== false) {
-        const html = `<img src="${escapeHtml(mediaUrl)}" alt="${escapeHtml(item.title || "GIF")}">`;
-        formats["text/html"] = new Blob([html], { type: "text/html" });
-      }
-      if (nativeFormatSupport === true) {
-        formats[mimeType] = getImageBlob();
-      }
-      if (customFormatSupport === true) {
-        formats[customMimeType] = getImageBlob();
-      }
-
-      if (Object.keys(formats).length > 0) {
-        const multiFormatResult = await writeCandidate(
-          "GIF multi-format clipboard write",
-          formats,
-          { method: "multi-format", mimeType, formats: Object.keys(formats) },
-        );
-        if (multiFormatResult) return multiFormatResult;
-      }
-    }
-
-    if (mimeType === "image/gif" && richHtmlSupport !== false) {
-      const html = `<img src="${escapeHtml(mediaUrl)}" alt="${escapeHtml(item.title || "GIF")}">`;
-      const richHtmlResult = await writeCandidate(
-        "GIF rich HTML clipboard write",
-        {
-          "text/html": new Blob([html], { type: "text/html" }),
-          "text/plain": new Blob([mediaUrl], { type: "text/plain" }),
-        },
-        { method: "rich-html", mimeType },
-      );
-      if (richHtmlResult) return richHtmlResult;
-    }
-
-    const writeStaticPng = async () => {
-      if (mimeType !== "image/gif" || pngFormatSupport === false) return null;
-      return writeCandidate(
-        "Static PNG image/png write",
-        { "image/png": getStaticPngBlob() },
-        { method: "static-png", mimeType: "image/png" },
-      );
-    };
-
-    if (mimeType === "image/gif" && nativeFormatSupport === false) {
-      const pngResult = await writeStaticPng();
-      if (pngResult) return pngResult;
-    }
-
-    const nativeResult = await writeCandidate(
-      `Native ${mimeType} Blob write`,
-      { [mimeType]: getImageBlob() },
-      { method: "native", mimeType },
-    );
-    if (nativeResult) return nativeResult;
-
-    if (mimeType === "image/gif" && nativeFormatSupport !== false) {
-      const pngResult = await writeStaticPng();
-      if (pngResult) return pngResult;
-    }
-
-    if (customFormatSupport === true) {
-      const customResult = await writeCandidate(
-        `Browser custom ${customMimeType} write`,
-        { [customMimeType]: getImageBlob() },
-        { method: "web-custom", mimeType },
-      );
-      if (customResult) return customResult;
-    }
-
-    if (fetchError) {
-      throw new Error(
-        `Could not fetch the media bytes: ${errorDetails(fetchError).message}`,
-        { cause: fetchError },
-      );
-    }
-    const lastError = errors.at(-1);
-    throw new Error(
-      `This browser rejected ${mimeType} clipboard data${lastError ? `: ${lastError.message}` : "."} Use the image's browser context menu (right-click > Copy image) instead.`,
-      { cause: new AggregateError(errors, "Clipboard strategies failed.") },
-    );
-  } finally {
-    logger.close();
-  }
+  const pngBlob = blob.type === "image/png" ? blob : await createStaticPng(blob);
+  await copyPngToClipboard(pngBlob);
 }

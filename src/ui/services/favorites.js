@@ -484,3 +484,22 @@ export function updateStoredFavorite(favorites, item, details) {
     return { favorites, error: errorMessage("saved", error) };
   }
 }
+
+export function updateStoredFavorites(favorites, updates) {
+  if (!Array.isArray(updates)) throw new Error("Favorite updates must be a list.");
+  const updatesByKey = new Map(updates.map(({ item, details }) => [
+    favoriteKey(item),
+    details,
+  ]));
+  const nextFavorites = favorites.map((favorite) => {
+    const details = updatesByKey.get(favoriteKey(favorite));
+    if (!details) return favorite;
+    return normalizeFavorite({ ...favorite, ...details }) ?? favorite;
+  });
+  try {
+    globalThis.localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(nextFavorites));
+    return { favorites: nextFavorites, error: "" };
+  } catch (error) {
+    return { favorites, error: errorMessage("saved", error) };
+  }
+}

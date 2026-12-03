@@ -13,6 +13,7 @@ import {
   toggleFavoriteFont as toggleStoredFavoriteFont,
   toggleStoredFavorite,
   updateStoredFavorite,
+  updateStoredFavorites,
 } from "../services/favorites.js";
 
 export function useFavorites() {
@@ -147,6 +148,12 @@ export function useFavorites() {
     return !nextState.error;
   }, [favoriteState.favorites]);
 
+  const updateFavorites = useCallback((updates) => {
+    const nextState = updateStoredFavorites(favoriteState.favorites, updates);
+    setFavoriteState(nextState);
+    return !nextState.error;
+  }, [favoriteState.favorites]);
+
   const toggleFavoriteFont = useCallback((font) => {
     const nextState = toggleStoredFavoriteFont(favoriteFontState.fonts, font);
     setFavoriteFontState(nextState);
@@ -185,5 +192,6 @@ export function useFavorites() {
     importData,
     createCollection,
     updateFavorite,
+    updateFavorites,
   };
 }
